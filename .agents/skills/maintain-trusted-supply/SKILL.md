@@ -13,10 +13,11 @@ authorization for one does not automatically authorize the others.
 
 - Read repository instructions, `release-policy.json`, `supply.lock.json`, and
   [the maintained fork boundaries](../../../docs/local-supply-fork.md).
-- Adopt a published stable project tag only after **one full calendar month**.
+- Adopt a published stable project tag only after **168 hours (7 days)**.
   Compare exact timezone-aware publication timestamps, not commit dates, tag names,
-  date-only strings, or a 30-day approximation. At a shorter destination month,
-  clamp to its last day. Exclude drafts and prereleases. Verify the full commit.
+  or date-only strings. The threshold is exactly 168 elapsed hours in UTC,
+  including across month/year boundaries. Exclude drafts and prereleases.
+  Verify the full commit.
 - When replacing a too-young baseline, export the actual eligible backend tree,
   catalogs and module files; replace the panel with the actual eligible asset.
   Reapply only the reviewed fork overlay and minimal security commits. Never
@@ -85,7 +86,9 @@ headers and claim browser compatibility without checking the actual panel.
 
 - Run the fork-authored offline Python checks for changed lock/policy tools.
   `tools/build_inputs.py --check` verifies static inputs;
-  `tools/check_release_policy.py` checks recorded tag age without a live lookup.
+  `tools/check_release_policy.py` checks recorded tag age offline; release CI
+  additionally uses `--verify-github` to bind actual GitHub published_at,
+  stable flags and the fixed tag commit.
   A quarantine rejection is an expected blocker, not a passing release check.
 - Respect a static-only session: do not execute upstream scripts, binaries,
   browser JS, package lifecycle scripts, or real credentials. Compile with CGO=0

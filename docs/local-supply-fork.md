@@ -3,15 +3,14 @@
 The active backend baseline is upstream stable **v8.1.7**, commit
 `47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e`. The embedded panel is stable
 **v1.29.2**, commit `3866a16878b04c19627ef0db06a33f5cd79878cf`.
-Both were published for a full calendar month at selection. The historical default
+Stable backend and panel releases require at least 168 hours (7 days) since actual GitHub published_at, compared as UTC instants. The historical default
 branch name `local-supply-v8.1.38` does not identify the active source baseline;
 use `supply.lock.json` and the image's full commit/digest instead. This fork does
 not follow upstream main.
 
 ## Adoption and security fixes
 
-`release-policy.json` and `tools/check_release_policy.py` enforce one full calendar
-month for published stable backend/panel tags, at the exact UTC instant. Urgent
+`release-policy.json` and `tools/check_release_policy.py` enforce at least 168 elapsed hours (7 days) for published stable backend/panel tags, at the exact UTC instant. Urgent
 credential/security fixes are reviewed minimal upstream commits on that baseline,
 not a waiver for an entire new release. The current overlay includes the atomic
 credential-write fix `6021aba94ea110946747d88bebf0b2fc86c501bb` and narrowly selected

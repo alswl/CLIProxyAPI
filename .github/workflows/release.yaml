@@ -39,7 +39,7 @@ jobs:
       - name: Validate source policy and release tooling before registry access
         run: |
           set -euo pipefail
-          python3 tools/check_release_policy.py
+          python3 tools/check_release_policy.py --verify-github
           python3 tools/build_inputs.py --check
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Derive readable release version from locked sources

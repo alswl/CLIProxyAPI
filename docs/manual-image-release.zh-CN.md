@@ -4,7 +4,7 @@
 
 ## 前提和步骤
 
-1. 先让 backend/panel 基线满足 `release-policy.json` 的满一个自然月规则，并完成必要安全回补审查；当前选定 v8.1.7/v1.29.2 已通过年龄检查。不要删除门槛来试发。
+1. 先让 backend/panel 基线满足 `release-policy.json` 的至少 7 天（168 小时）规则，以 GitHub 实际 published_at（UTC）为准，并完成必要安全回补审查；当前选定 v8.1.7/v1.29.2 已通过年龄检查。不要删除门槛来试发。
 2. 审查并合并工作流到 fork 默认分支，仓库需要启用 Actions，允许工作流使用声明的 Packages 和 attestations 权限。以已审查合并的提交为发布来源。
 3. GitHub → Actions → `local-supply-release` → Run workflow，选择已审查分支或固定 fork tag，勾选 `publish_image`，首次填写 `fork_revision=1`，以后同基线发布按 2、3 递增。核对运行记录中解析出的完整提交 SHA。
 4. 等待 prepare、build、publish-image 的两个架构和 publish-index 全部成功。在运行摘要复制完整 digest，核对来源证明后用于部署。GHCR 包的可见性在 Packages 中单独管理；不要假定仓库公开就意味着首次发布的包也公开。

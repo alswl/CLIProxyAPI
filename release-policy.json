@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "minimum_age": "one-calendar-month",
+  "minimum_age": "168-hours",
   "projects": {
     "backend": "router-for-me/CLIProxyAPI",
     "panel": "router-for-me/Cli-Proxy-API-Management-Center"
@@ -30,5 +30,5 @@
       "published_at": "2026-11-24T10:58:35Z"
     }
   },
-  "status": "Selected v8.1.7 backend and v1.29.2 panel are one-calendar-month eligible; minimal credential hardening backport and dependency security updates are documented in docs/aged-baseline.md."
+  "status": "Stable project releases require at least 168 hours (7 days) since actual GitHub published_at, compared as exact UTC instants; fixed commits and security-only backport review remain mandatory."
 }

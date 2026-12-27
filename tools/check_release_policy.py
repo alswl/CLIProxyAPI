@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Check the age of fixed project tags without querying remote release metadata."""
-import calendar
-from datetime import datetime, timezone
+"""Enforce 168-hour stable release age, with optional live GitHub verification."""
+from datetime import datetime, timedelta, timezone
+import argparse
 import json
 from pathlib import Path
 import re
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,10 +17,32 @@ def timestamp(value):
     return parsed.astimezone(timezone.utc)
 
 
-def add_calendar_month(value):
-    year, month = value.year + value.month // 12, value.month % 12 + 1
-    day = min(value.day, calendar.monthrange(year, month)[1])
-    return value.replace(year=year, month=month, day=day)
+MINIMUM_AGE = timedelta(hours=168)
+
+
+def github_metadata(path):
+    request = Request("https://api.github.com/repos/" + path,
+                      headers={"Accept": "application/vnd.github+json",
+                               "User-Agent": "CLIProxyAPI-release-policy"})
+    with urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def verify_github_release(record, now, lookup=github_metadata):
+    repository, tag = record["repository"], record["tag"]
+    release = lookup(repository + "/releases/tags/" + tag)
+    if (release["tag_name"] != tag
+            or timestamp(release["published_at"]) != timestamp(record["published_at"])
+            or release["draft"] is not False or release["prerelease"] is not False):
+        raise ValueError("locked release differs from GitHub publication metadata")
+    obj = lookup(repository + "/git/ref/tags/" + tag)["object"]
+    for _ in range(8):
+        if obj["type"] != "tag":
+            break
+        obj = lookup(repository + "/git/tags/" + obj["sha"])["object"]
+    if obj["type"] != "commit" or obj["sha"] != record["commit"]:
+        raise ValueError("locked release differs from GitHub tag commit")
+    validate_release(dict(record, published_at=release["published_at"]), now)
 
 
 def validate_release(record, now):
@@ -29,13 +52,13 @@ def validate_release(record, now):
         raise ValueError("a stable version tag is required")
     if not re.fullmatch(r"[0-9a-f]{40}", record["commit"]):
         raise ValueError("a complete fixed commit is required")
-    eligible = add_calendar_month(timestamp(record["published_at"]))
+    eligible = timestamp(record["published_at"]) + MINIMUM_AGE
     if now < eligible:
         raise ValueError(f"{record['tag']} is quarantined until {eligible.isoformat()}")
 
 
 def check_selection(policy, lock, now):
-    if policy["minimum_age"] != "one-calendar-month":
+    if policy["minimum_age"] != "168-hours":
         raise ValueError("unsupported release-age policy")
     for name, repository in policy["projects"].items():
         record = lock["project_releases"][name]
@@ -57,10 +80,18 @@ def check_selection(policy, lock, now):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-github", action="store_true",
+                        help="also verify actual published_at, stable flags and fixed tag commit on GitHub")
+    args = parser.parse_args()
     policy = json.loads((ROOT / "release-policy.json").read_text())
     lock = json.loads((ROOT / "supply.lock.json").read_text())
-    check_selection(policy, lock, datetime.now(timezone.utc))
-    print("Selected project tags meet the one-calendar-month release policy")
+    now = datetime.now(timezone.utc)
+    check_selection(policy, lock, now)
+    if args.verify_github:
+        for record in lock["project_releases"].values():
+            verify_github_release(record, now)
+    print("Selected project tags meet the 168-hour (7-day) release policy")
 
 
 if __name__ == "__main__":
