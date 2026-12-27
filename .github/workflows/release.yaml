@@ -16,10 +16,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.26.12'
-          cache: false
+      - name: Verify supply lock and stage the pinned Go toolchain
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_locked_supply.py'
+          python3 tools/locked_supply.py --check
+          python3 tools/locked_supply.py --asset go-linux-amd64 --output-dir "$RUNNER_TEMP/locked-supply"
+          mkdir -p "$RUNNER_TEMP/locked-go"
+          tar -xzf "$RUNNER_TEMP/locked-supply/go1.26.12.linux-amd64.tar.gz" -C "$RUNNER_TEMP/locked-go"
+          echo "$RUNNER_TEMP/locked-go/go/bin" >> "$GITHUB_PATH"
+          echo "GOROOT=$RUNNER_TEMP/locked-go/go" >> "$GITHUB_ENV"
       - name: Build from committed inputs
         env:
           CGO_ENABLED: '0'
@@ -30,6 +36,7 @@ jobs:
           set -euo pipefail
           go mod download
           go mod verify
+          python3 tools/locked_supply.py --check
           mkdir -p dist
           go build -mod=readonly -trimpath -buildvcs=false \
             -ldflags="-s -w -X main.Version=8.1.38-local-supply -X main.Commit=${GITHUB_SHA}" \
