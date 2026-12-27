@@ -97,3 +97,12 @@ headers and claim browser compatibility without checking the actual panel.
 - Update the PR around its final scope and actual comparison range. Report what
   changed, what was checked, what remains blocked, and whether CI/behavioral tests
   actually ran. Do not merge just because the user requested a PR.
+
+## Authorized local runtime verification
+
+When the user authorizes a local image test, follow
+[the isolated container procedure](../../../docs/local-container-verification.md).
+Use synthetic credentials, an internal mock, no host mounts and no browser JS.
+Do not infer permission to import OAuth credentials, publish images or deploy.
+Record the application revision, compiler, CA and binary hashes, actual checks,
+cleanup and limits. A successful local test does not override tag-age policy.

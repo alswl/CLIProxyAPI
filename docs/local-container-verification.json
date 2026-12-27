@@ -1,0 +1,42 @@
+{
+  "revision": "0de2e58b76ad9c520a82d6e99ee9f47a42558a0c",
+  "image": "cliproxyapi:verify-0de2e58b76ad",
+  "mock_image": "cliproxyapi-mock:verify-0de2e58b76ad",
+  "context": "colima-cliproxy-verify",
+  "release_approved": false,
+  "checks": [
+    "default startup and health",
+    "missing device key rejected",
+    "wrong device key rejected",
+    "valid device key accepted",
+    "panel omitted from config is disabled",
+    "management key omitted disables API",
+    "embedded panel exact bytes without asset directory",
+    "unauthenticated management rejected",
+    "synthetic management key accepted",
+    "remote supplier route disabled /v8/management/server/latest-version",
+    "remote supplier route disabled /v8/management/plugins/store",
+    "remote supplier route disabled /v0/management/latest-version",
+    "remote supplier route disabled /v0/management/plugin-store",
+    "Responses non-streaming through mock upstream",
+    "Responses delta arrives before upstream completion",
+    "Responses stream completes",
+    "request body limit enforced",
+    "only expected mock requests, no captured supplier traffic",
+    "unprivileged read-only container without host bind mounts",
+    "internal network denies external routing",
+    "remote catalog configuration refuses startup"
+  ],
+  "go_version": "go version go1.26.11 darwin/arm64",
+  "binary_sha256": "fc6be0eab9352449ef49d76d815b862f635fcec173b05ceeec218a8ebb2479c5",
+  "ca_bundle_sha256": "a386d6cea5dc81a00217d48873a56c843511e05c60c203465aab85df34565bd5",
+  "image_id": "sha256:de462a3bfad846433c73b8469158479c4ad58844aaf56db344fad7666a0f705e",
+  "mock_stats": {
+    "requests": 2,
+    "unexpected": 0,
+    "auth_failures": 0
+  },
+  "container_stats": "{\"BlockIO\":\"0B / 0B\",\"CPUPerc\":\"0.07%\",\"Container\":\"cliproxy-panel-0a973db4\",\"ID\":\"28e02460ee6c\",\"MemPerc\":\"13.69%\",\"MemUsage\":\"30.68MiB / 224MiB\",\"Name\":\"cliproxy-panel-0a973db4\",\"NetIO\":\"14.1kB / 4.13MB\",\"PIDs\":\"8\"}",
+  "invalid_config_exit_code": 1,
+  "passed": true
+}
