@@ -85,5 +85,23 @@
       "version": "go1.26.12",
       "checksum_source": "https://go.dev/dl/?mode=json&include=all"
     }
+  },
+  "project_releases": {
+    "backend": {
+      "repository": "router-for-me/CLIProxyAPI",
+      "tag": "v8.1.38",
+      "commit": "41c5a700726273757b3b754fea054f6ebc31e68d",
+      "published_at": "2026-12-25T12:49:10Z",
+      "draft": false,
+      "prerelease": false
+    },
+    "panel": {
+      "draft": false,
+      "prerelease": false,
+      "published_at": "2026-12-22T03:58:29Z",
+      "repository": "router-for-me/Cli-Proxy-API-Management-Center",
+      "tag": "v1.29.9",
+      "commit": "98adea3111c90721ad458d7c9b547376e2829b9e"
+    }
   }
 }

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "minimum_age": "one-calendar-month",
+  "projects": {
+    "backend": "router-for-me/CLIProxyAPI",
+    "panel": "router-for-me/Cli-Proxy-API-Management-Center"
+  },
+  "security_cherry_picks": [],
+  "migration_candidates": {
+    "checked_at": "2026-12-27T07:32:11Z",
+    "backend": {
+      "tag": "v8.1.7",
+      "commit": "47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e",
+      "published_at": "2026-11-26T17:02:37Z"
+    },
+    "panel": {
+      "tag": "v1.29.2",
+      "commit": "3866a16878b04c19627ef0db06a33f5cd79878cf",
+      "published_at": "2026-11-24T10:58:35Z"
+    }
+  },
+  "status": "Selected project releases are currently too young; migrate the PR baseline or wait for eligibility. Candidate age alone does not establish security."
+}

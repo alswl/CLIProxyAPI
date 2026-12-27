@@ -3,6 +3,27 @@
 This branch starts at upstream stable tag v8.1.38, commit
 41c5a700726273757b3b754fea054f6ebc31e68d. It does not track main.
 
+## Adoption policy and current blocker
+
+The backend and panel project tags must be published for one full calendar month
+before adoption, measured at the exact UTC instant. Drafts and prereleases are
+excluded. Commit dates and date-only comparisons do not establish eligibility.
+Urgent security fixes are minimal reviewed cherry-picks onto an aged baseline,
+with advisory, original commit, rationale, conflicts and validation recorded;
+they do not waive the age requirement for an entire new release.
+
+`release-policy.json` and `tools/check_release_policy.py` implement this gate.
+As recorded on 2026-12-27T07:32:11Z, the currently selected v8.1.38 backend and
+v1.29.9 panel are too young. The PR is draft pending a compliant baseline migration;
+do not treat its current code as policy-approved. Eligible candidates at that
+instant are backend v8.1.7 and panel v1.29.2; these still need compatibility and
+security review. The manual release workflow rejects the current selection.
+
+Use [.agents/skills/maintain-trusted-supply/SKILL.md](../.agents/skills/maintain-trusted-supply/SKILL.md)
+for the reusable maintenance workflow. The age rule applies to these project tags;
+trusted public libraries remain version/integrity locked rather than being removed
+because their maintainers are individuals or small organizations.
+
 ## Business resources are part of the source tree
 
 The three model catalogs are committed under `internal/registry/models/` and
