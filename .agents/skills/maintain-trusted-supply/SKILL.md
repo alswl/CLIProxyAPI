@@ -123,3 +123,12 @@ not include synthetic fixtures or credentials in the production image. Use
 full-commit tags and report the final multi-platform digest and provenance.
 A partially uploaded tag or missing attestation is not a successful release.
 Adding a workflow does not authorize triggering it or deploying its output.
+
+Use `<backend-version>-alswl.<fork_revision>` for a readable release, retain the
+full SHA tag, and pin deployments by digest. Derive binary version, archive names
+and version labels from the same locked metadata. Use a new positive revision
+for each publication; do not reuse an existing readable tag. Check absence before
+build and again after successful provenance, treating only explicit registry 404
+as absence. Serialize runs across refs and disclose that other registry writers
+are outside this CI lock. Publish the readable alias only after attestation and
+verify its digest equals the SHA index.
