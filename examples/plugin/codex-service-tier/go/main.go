@@ -34,7 +34,6 @@ extern void cliproxyPluginShutdown(void);
 import "C"
 
 import (
-	"github.com/router-for-me/CLIProxyAPI/v8/examples/plugin/internal/bridge"
 	"strings"
 	"sync/atomic"
 	"unsafe"
@@ -79,7 +78,8 @@ type registrationCapability struct {
 
 func main() {}
 
-func initLegacy(_ *C.cliproxy_host_api, plugin *C.cliproxy_plugin_api) C.int {
+//export cliproxy_plugin_init
+func cliproxy_plugin_init(_ *C.cliproxy_host_api, plugin *C.cliproxy_plugin_api) C.int {
 	if plugin == nil {
 		return 1
 	}
@@ -124,34 +124,23 @@ func cliproxyPluginFree(ptr unsafe.Pointer, len C.size_t) {
 func cliproxyPluginShutdown() {}
 
 func handleMethod(method string, request []byte) ([]byte, error) {
-	v, err := dispatch(method, bridge.Request{Raw: request})
-	if e, ok := err.(*pluginabi.Error); ok {
-		return errorEnvelope(e.Code, e.Message), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return okEnvelope(v)
-}
-
-func dispatch(method string, request bridge.Request) (any, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
 		if errConfigure := configure(request); errConfigure != nil {
 			return nil, errConfigure
 		}
-		return pluginRegistration(), nil
+		return okEnvelope(pluginRegistration())
 	case pluginabi.MethodRequestNormalize:
 		return normalizeRequest(request)
 	default:
-		return nil, pluginabi.NewError("unknown_method", "unknown method: "+method)
+		return errorEnvelope("unknown_method", "unknown method: "+method), nil
 	}
 }
 
-func configure(raw bridge.Request) error {
+func configure(raw []byte) error {
 	var req lifecycleRequest
-	if raw.Present() {
-		if errUnmarshal := raw.Decode(&req); errUnmarshal != nil {
+	if len(raw) > 0 {
+		if errUnmarshal := json.Unmarshal(raw, &req); errUnmarshal != nil {
 			return errUnmarshal
 		}
 	}
@@ -189,20 +178,20 @@ func pluginRegistration() registration {
 	}
 }
 
-func normalizeRequest(raw bridge.Request) (any, error) {
+func normalizeRequest(raw []byte) ([]byte, error) {
 	var req pluginapi.RequestTransformRequest
-	if errUnmarshal := raw.Decode(&req); errUnmarshal != nil {
+	if errUnmarshal := json.Unmarshal(raw, &req); errUnmarshal != nil {
 		return nil, errUnmarshal
 	}
 	body := req.Body
 	if !shouldSetPriorityServiceTier(req) {
-		return pluginapi.PayloadResponse{Body: body}, nil
+		return okEnvelope(pluginapi.PayloadResponse{Body: body})
 	}
 	updated, okSet := setPriorityServiceTier(body)
 	if !okSet {
-		return pluginapi.PayloadResponse{Body: body}, nil
+		return okEnvelope(pluginapi.PayloadResponse{Body: body})
 	}
-	return pluginapi.PayloadResponse{Body: updated}, nil
+	return okEnvelope(pluginapi.PayloadResponse{Body: updated})
 }
 
 func shouldSetPriorityServiceTier(req pluginapi.RequestTransformRequest) bool {
@@ -224,12 +213,11 @@ func decodeFastConfig(configYAML []byte) (bool, error) {
 }
 
 func setPriorityServiceTier(body []byte) ([]byte, bool) {
-	doc := ojson.NewDoc(body)
-	errSet := doc.Set("service_tier", "priority")
+	updated, errSet := ojson.SetBytes(body, "service_tier", "priority")
 	if errSet != nil {
 		return nil, false
 	}
-	return doc.Bytes(), true
+	return updated, true
 }
 
 func okEnvelope(v any) ([]byte, error) {
@@ -255,8 +243,4 @@ func writeResponse(response *C.cliproxy_buffer, raw []byte) {
 	}
 	response.ptr = ptr
 	response.len = C.size_t(len(raw))
-}
-
-func legacyInit(host, plugin unsafe.Pointer) int {
-	return int(initLegacy((*C.cliproxy_host_api)(host), (*C.cliproxy_plugin_api)(plugin)))
 }

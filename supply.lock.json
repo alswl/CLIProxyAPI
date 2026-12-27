@@ -1,34 +1,34 @@
 {
   "schema_version": 1,
   "baseline": {
-    "tag": "v8.1.38",
-    "commit": "41c5a700726273757b3b754fea054f6ebc31e68d"
+    "tag": "v8.1.7",
+    "commit": "47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e"
   },
   "policy": "Business resources are committed and compiled into the binary; only explicitly selected build toolchains may be downloaded with exact content verification",
   "committed_files": {
     "internal/registry/models/models.json": {
-      "sha256": "7600bd8c3c3d9051621460a3f5f0b7e981e4eaeb51a3a1a585930f89c93ed8a2",
-      "size": 175197
+      "sha256": "e2c2ba46404d1c1401d6b489f279bf88174be0f14946b36651184a87d7d393e1",
+      "size": 159945
     },
     "internal/registry/models/codex_client_models.json": {
-      "sha256": "57047b58522a8df383653dd003718a040dd6fba9361e5ddf3dac97d018e3cc12",
-      "size": 1048195
+      "sha256": "ebd2f99ec1ba83a64fecb778253fd97c264182cc409ad42b85e32fd08b417978",
+      "size": 1009700
     },
     "internal/registry/models/devin_models.json": {
-      "sha256": "fa38b8b592e46c5d5ee5a11eab17d5c68227f18bca10e9f225009109cdda0a4d",
-      "size": 32800
+      "sha256": "79b578e0b7d4b533ca2bb9774a029491a3e8ee5d131eff87ea10073f7c21f5d5",
+      "size": 28913
     },
     "go.mod": {
-      "sha256": "ab4d1bbd6c3644541448c00ebdab4a5beede4c70ca6d738464f34405be94ca67",
-      "size": 5158
+      "sha256": "2e760907133a6ac33498ea37f2026b768015edc6f40c6133cab560726be22a53",
+      "size": 5208
     },
     "go.sum": {
-      "sha256": "5975d1c1417dc90319cc64deec70219f153ebd867adb8d3ac23c2e0397a83774",
-      "size": 26987
+      "sha256": "a89041b72d5ebfba0584fe266b1d52db676e3a5048804f96c56b79f408399510",
+      "size": 29383
     },
     "internal/managementasset/static/management.html": {
-      "sha256": "9e82cdc030ddb51ddff50db1a94bc119cff780f840ba72cc9b5cd556305d4113",
-      "size": 4102519
+      "sha256": "132670f94a2652e0d7b138a6421f79d00fcf2e0e253feb86ac3a1a968205d5f9",
+      "size": 4000706
     },
     "internal/managementasset/static/LICENSE": {
       "sha256": "48fc0d19e5d0918e7e2a7df2deed33b167d9aad1aebb07891a32a8e6f71f80ee",
@@ -42,26 +42,26 @@
   "resources": {
     "catalog-models": {
       "path": "internal/registry/models/models.json",
-      "source_commit": "41c5a700726273757b3b754fea054f6ebc31e68d",
-      "source_url": "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/41c5a700726273757b3b754fea054f6ebc31e68d/internal/registry/models/models.json"
+      "source_commit": "47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e",
+      "source_url": "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e/internal/registry/models/models.json"
     },
     "catalog-codex_client_models": {
       "path": "internal/registry/models/codex_client_models.json",
-      "source_commit": "41c5a700726273757b3b754fea054f6ebc31e68d",
-      "source_url": "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/41c5a700726273757b3b754fea054f6ebc31e68d/internal/registry/models/codex_client_models.json"
+      "source_commit": "47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e",
+      "source_url": "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e/internal/registry/models/codex_client_models.json"
     },
     "catalog-devin_models": {
       "path": "internal/registry/models/devin_models.json",
-      "source_commit": "41c5a700726273757b3b754fea054f6ebc31e68d",
-      "source_url": "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/41c5a700726273757b3b754fea054f6ebc31e68d/internal/registry/models/devin_models.json"
+      "source_commit": "47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e",
+      "source_url": "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e/internal/registry/models/devin_models.json"
     },
     "management-panel": {
       "path": "internal/managementasset/static/management.html",
-      "source_commit": "98adea3111c90721ad458d7c9b547376e2829b9e",
-      "source_url": "https://github.com/router-for-me/Cli-Proxy-API-Management-Center/releases/download/v1.29.9/management.html",
-      "source_sha256": "63930daf9177d0796772922d5192db6db75cada7b6415b529a4a21c0fb5e675a",
+      "source_commit": "3866a16878b04c19627ef0db06a33f5cd79878cf",
+      "source_url": "https://github.com/router-for-me/Cli-Proxy-API-Management-Center/releases/download/v1.29.2/management.html",
+      "source_sha256": "b1b2785807c91cfea418fb0ae36607405140c639deef993174d62ba6cd6bcd74",
       "transformation": "Append upstream MIT license as an HTML comment; original HTML/JavaScript otherwise unchanged",
-      "review_status": "Focused static review recorded in docs/panel-security-review.zh-CN.md; not a complete audit; panel disabled by default; current tag is not age-eligible"
+      "review_status": "Scoped v1.29.2 credential/network entry-point review; not complete audit or source/artifact proof; disabled by default"
     }
   },
   "build_assets": {
@@ -93,19 +93,19 @@
   "project_releases": {
     "backend": {
       "repository": "router-for-me/CLIProxyAPI",
-      "tag": "v8.1.38",
-      "commit": "41c5a700726273757b3b754fea054f6ebc31e68d",
-      "published_at": "2026-12-25T12:49:10Z",
+      "tag": "v8.1.7",
+      "commit": "47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e",
+      "published_at": "2026-11-26T17:02:37Z",
       "draft": false,
       "prerelease": false
     },
     "panel": {
       "draft": false,
       "prerelease": false,
-      "published_at": "2026-12-22T03:58:29Z",
+      "published_at": "2026-11-24T10:58:35Z",
       "repository": "router-for-me/Cli-Proxy-API-Management-Center",
-      "tag": "v1.29.9",
-      "commit": "98adea3111c90721ad458d7c9b547376e2829b9e"
+      "tag": "v1.29.2",
+      "commit": "3866a16878b04c19627ef0db06a33f5cd79878cf"
     }
   },
   "runtime_images": {

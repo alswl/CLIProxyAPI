@@ -49,12 +49,16 @@ jobs:
           go mod download
           go mod verify
           python3 tools/build_inputs.py --check
+          if [ "$GOARCH" = amd64 ]; then
+            go test -count=1 ./internal/misc ./sdk/auth ./internal/auth/claude ./internal/auth/kimi ./internal/auth/xai ./internal/auth/vertex ./internal/managementasset ./internal/config ./internal/api
+            go test -count=1 ./sdk/cliproxy -run 'TestService(CatalogStartupAndConfigReload|RejectsRemoteSupplyReload)$'
+          fi
           mkdir -p dist
           go build -mod=readonly -trimpath -buildvcs=false \
-            -ldflags="-s -w -X main.Version=8.1.38-local-supply -X main.Commit=${GITHUB_SHA}" \
+            -ldflags="-s -w -X main.Version=8.1.7-local-supply -X main.Commit=${GITHUB_SHA}" \
             -o dist/cli-proxy-api ./cmd/server
           cp LICENSE config.example.yaml dist/
-          tar -C dist -czf "CLIProxyAPI_8.1.38-local-supply_linux_${GOARCH}_no-plugin.tar.gz" cli-proxy-api LICENSE config.example.yaml
+          tar -C dist -czf "CLIProxyAPI_8.1.7-local-supply_linux_${GOARCH}_no-plugin.tar.gz" cli-proxy-api LICENSE config.example.yaml
           sha256sum CLIProxyAPI_*.tar.gz > checksums.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -96,7 +100,7 @@ jobs:
           set -euo pipefail
           (cd release-input && sha256sum -c checksums.txt)
           mkdir image-context
-          tar -xzf "release-input/CLIProxyAPI_8.1.38-local-supply_linux_${GOARCH}_no-plugin.tar.gz" -C image-context
+          tar -xzf "release-input/CLIProxyAPI_8.1.7-local-supply_linux_${GOARCH}_no-plugin.tar.gz" -C image-context
           cp Dockerfile.release image-context/Dockerfile
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "name=$image" >> "$GITHUB_OUTPUT"

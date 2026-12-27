@@ -5,7 +5,18 @@
     "backend": "router-for-me/CLIProxyAPI",
     "panel": "router-for-me/Cli-Proxy-API-Management-Center"
   },
-  "security_cherry_picks": [],
+  "security_cherry_picks": [
+    {
+      "upstream_repository": "router-for-me/CLIProxyAPI",
+      "upstream_commit": "6021aba94ea110946747d88bebf0b2fc86c501bb",
+      "advisory_url": "https://github.com/router-for-me/CLIProxyAPI/issues/8539",
+      "security_only": true,
+      "reason": "Credential integrity and restrictive permissions: prevent in-place truncation and newly created OAuth files with broad umask permissions; one focused upstream atomic-write commit, no unrelated features. This is a credential-hardening issue, not a published GHSA.",
+      "conflicts": "Applied full upstream patch cleanly to v8.1.7.",
+      "validation": "Atomic writer, sdk/auth filestore and Claude/Kimi/xAI/Vertex package tests executed successfully; full internal/api and config/asset tests plus scoped SDK tests pass; 21 isolated synthetic gateway checks pass. Full SDK Home tests conflict with disabled mode and are not passing; see docs/aged-baseline.md.",
+      "reviewed_by": "Codex static patch review in this task"
+    }
+  ],
   "migration_candidates": {
     "checked_at": "2026-12-27T07:32:11Z",
     "backend": {
@@ -19,5 +30,5 @@
       "published_at": "2026-11-24T10:58:35Z"
     }
   },
-  "status": "Selected project releases are currently too young; migrate the PR baseline or wait for eligibility. Candidate age alone does not establish security."
+  "status": "Selected v8.1.7 backend and v1.29.2 panel are one-calendar-month eligible; minimal credential hardening backport and dependency security updates are documented in docs/aged-baseline.md."
 }

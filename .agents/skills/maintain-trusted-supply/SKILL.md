@@ -17,6 +17,12 @@ authorization for one does not automatically authorize the others.
   Compare exact timezone-aware publication timestamps, not commit dates, tag names,
   date-only strings, or a 30-day approximation. At a shorter destination month,
   clamp to its last day. Exclude drafts and prereleases. Verify the full commit.
+- When replacing a too-young baseline, export the actual eligible backend tree,
+  catalogs and module files; replace the panel with the actual eligible asset.
+  Reapply only the reviewed fork overlay and minimal security commits. Never
+  satisfy age checks by relabelling the newer source in metadata. Recheck
+  advisories, dependency fixes, APIs and tests against the older source, and
+  disclose unsupported-mode test failures rather than calling a scoped run full.
 - Use fixed tags/commits; do not follow upstream main. Repository defaults are
   not proof that a tag meets the age policy. Keep a noncompliant PR draft and
   report the blocker; do not label it deployment-ready.

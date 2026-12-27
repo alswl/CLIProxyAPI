@@ -57,9 +57,8 @@ import "C"
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
-	"github.com/MoeForge/moego/json"
-	"github.com/router-for-me/CLIProxyAPI/v8/examples/plugin/internal/bridge"
 	"html"
 	"net/http"
 	"net/url"
@@ -182,7 +181,8 @@ type streamPageData struct {
 
 func main() {}
 
-func initLegacy(host *C.cliproxy_host_api, plugin *C.cliproxy_plugin_api) C.int {
+//export cliproxy_plugin_init
+func cliproxy_plugin_init(host *C.cliproxy_host_api, plugin *C.cliproxy_plugin_api) C.int {
 	if plugin == nil {
 		return 1
 	}
@@ -229,32 +229,21 @@ func cliproxyPluginFree(ptr unsafe.Pointer, len C.size_t) {
 func cliproxyPluginShutdown() {}
 
 func handleMethod(method string, request []byte) ([]byte, error) {
-	v, err := dispatch(method, bridge.Request{Raw: request})
-	if e, ok := err.(*pluginabi.Error); ok {
-		return errorEnvelope(e.Code, e.Message), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return okEnvelope(v)
-}
-
-func dispatch(method string, request bridge.Request) (any, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
-		return pluginRegistration(), nil
+		return okEnvelope(pluginRegistration())
 	case pluginabi.MethodManagementRegister:
-		return managementRegistration{
+		return okEnvelope(managementRegistration{
 			Resources: []managementResource{{
 				Path:        resourcePath,
 				Menu:        "Host Model Callback",
 				Description: "Runs a model request through host.model callbacks and displays the result.",
 			}},
-		}, nil
+		})
 	case pluginabi.MethodManagementHandle:
 		return handleManagement(request)
 	default:
-		return nil, pluginabi.NewError("unknown_method", "unknown method: "+method)
+		return errorEnvelope("unknown_method", "unknown method: "+method), nil
 	}
 }
 
@@ -275,30 +264,30 @@ func pluginRegistration() registration {
 	}
 }
 
-func handleManagement(raw bridge.Request) (any, error) {
+func handleManagement(raw []byte) ([]byte, error) {
 	var req managementRequest
-	if raw.Present() {
-		if errUnmarshal := raw.Decode(&req); errUnmarshal != nil {
+	if len(raw) > 0 {
+		if errUnmarshal := json.Unmarshal(raw, &req); errUnmarshal != nil {
 			return nil, fmt.Errorf("decode management request: %w", errUnmarshal)
 		}
 	}
 	opts, errOptions := optionsFromManagementRequest(req)
 	if errOptions != nil {
 		page := renderPage(opts, 0, nil, nil, nil, errOptions.Error(), "", "")
-		return htmlResponse(http.StatusBadRequest, page), nil
+		return okEnvelope(htmlResponse(http.StatusBadRequest, page))
 	}
 	if opts.Stream {
-		data := executeStream(raw.Host(callHost), opts)
+		data := executeStream(opts)
 		page := renderPage(opts, data.StatusCode, data.Headers, nil, data.Chunks, data.Error, data.CloseMode, data.CloseError)
-		return htmlResponse(http.StatusOK, page), nil
+		return okEnvelope(htmlResponse(http.StatusOK, page))
 	}
-	resp, errExecute := executeOnce(raw.Host(callHost), opts)
+	resp, errExecute := executeOnce(opts)
 	if errExecute != nil {
 		page := renderPage(opts, 0, nil, nil, nil, errExecute.Error(), "", "")
-		return htmlResponse(http.StatusOK, page), nil
+		return okEnvelope(htmlResponse(http.StatusOK, page))
 	}
 	page := renderPage(opts, resp.StatusCode, resp.Headers, resp.Body, nil, "", "", "")
-	return htmlResponse(http.StatusOK, page), nil
+	return okEnvelope(htmlResponse(http.StatusOK, page))
 }
 
 func optionsFromManagementRequest(req managementRequest) (runOptions, error) {
@@ -433,7 +422,7 @@ func applyBoolQuery(query url.Values, key string, target *bool) error {
 	return nil
 }
 
-func executeOnce(host bridge.Host, opts runOptions) (pluginapi.HostModelExecutionResponse, error) {
+func executeOnce(opts runOptions) (pluginapi.HostModelExecutionResponse, error) {
 	body, errBody := modelRequestBody(opts)
 	if errBody != nil {
 		return pluginapi.HostModelExecutionResponse{}, errBody
@@ -441,8 +430,7 @@ func executeOnce(host bridge.Host, opts runOptions) (pluginapi.HostModelExecutio
 	// Forward HostCallbackID so the host skips this plugin's interceptors on the
 	// nested model execution. Host model callbacks do not recursively call the
 	// originating plugin's interceptor chain.
-	var resp pluginapi.HostModelExecutionResponse
-	errCall := host.Do(pluginabi.MethodHostModelExecute, hostModelExecutionRequest{
+	result, errCall := callHost(pluginabi.MethodHostModelExecute, hostModelExecutionRequest{
 		HostModelExecutionRequest: pluginapi.HostModelExecutionRequest{
 			EntryProtocol: opts.EntryProtocol,
 			ExitProtocol:  opts.ExitProtocol,
@@ -454,14 +442,18 @@ func executeOnce(host bridge.Host, opts runOptions) (pluginapi.HostModelExecutio
 			Alt:           opts.Alt,
 		},
 		HostCallbackID: opts.HostCallbackID,
-	}, &resp)
+	})
 	if errCall != nil {
 		return pluginapi.HostModelExecutionResponse{}, errCall
+	}
+	var resp pluginapi.HostModelExecutionResponse
+	if errUnmarshal := json.Unmarshal(result, &resp); errUnmarshal != nil {
+		return pluginapi.HostModelExecutionResponse{}, fmt.Errorf("decode host.model.execute result: %w", errUnmarshal)
 	}
 	return resp, nil
 }
 
-func executeStream(host bridge.Host, opts runOptions) (data streamPageData) {
+func executeStream(opts runOptions) (data streamPageData) {
 	body, errBody := modelRequestBody(opts)
 	if errBody != nil {
 		data.Error = errBody.Error()
@@ -470,8 +462,7 @@ func executeStream(host bridge.Host, opts runOptions) (data streamPageData) {
 	// Forward HostCallbackID so the host skips this plugin's interceptors on the
 	// nested model execution. Host model callbacks do not recursively call the
 	// originating plugin's interceptor chain.
-	var resp pluginapi.HostModelStreamResponse
-	errCall := host.Do(pluginabi.MethodHostModelExecuteStream, hostModelExecutionRequest{
+	result, errCall := callHost(pluginabi.MethodHostModelExecuteStream, hostModelExecutionRequest{
 		HostModelExecutionRequest: pluginapi.HostModelExecutionRequest{
 			EntryProtocol: opts.EntryProtocol,
 			ExitProtocol:  opts.ExitProtocol,
@@ -483,9 +474,14 @@ func executeStream(host bridge.Host, opts runOptions) (data streamPageData) {
 			Alt:           opts.Alt,
 		},
 		HostCallbackID: opts.HostCallbackID,
-	}, &resp)
+	})
 	if errCall != nil {
 		data.Error = errCall.Error()
+		return data
+	}
+	var resp pluginapi.HostModelStreamResponse
+	if errUnmarshal := json.Unmarshal(result, &resp); errUnmarshal != nil {
+		data.Error = fmt.Sprintf("decode host.model.execute_stream result: %v", errUnmarshal)
 		return data
 	}
 	data.StatusCode = resp.StatusCode
@@ -501,13 +497,13 @@ func executeStream(host bridge.Host, opts runOptions) (data streamPageData) {
 	} else {
 		data.CloseMode = "explicit close through host.model.stream_close"
 		defer func() {
-			if errClose := closeHostModelStream(host, resp.StreamID); errClose != nil {
+			if errClose := closeHostModelStream(resp.StreamID); errClose != nil {
 				data.CloseError = errClose.Error()
 			}
 		}()
 	}
 	for {
-		chunk, errRead := readHostModelStream(host, resp.StreamID)
+		chunk, errRead := readHostModelStream(resp.StreamID)
 		if errRead != nil {
 			data.Error = errRead.Error()
 			return data
@@ -525,17 +521,20 @@ func executeStream(host bridge.Host, opts runOptions) (data streamPageData) {
 	}
 }
 
-func readHostModelStream(host bridge.Host, streamID string) (pluginapi.HostModelStreamReadResponse, error) {
-	var resp pluginapi.HostModelStreamReadResponse
-	errCall := host.Do(pluginabi.MethodHostModelStreamRead, pluginapi.HostModelStreamReadRequest{StreamID: streamID}, &resp)
+func readHostModelStream(streamID string) (pluginapi.HostModelStreamReadResponse, error) {
+	result, errCall := callHost(pluginabi.MethodHostModelStreamRead, pluginapi.HostModelStreamReadRequest{StreamID: streamID})
 	if errCall != nil {
 		return pluginapi.HostModelStreamReadResponse{}, errCall
+	}
+	var resp pluginapi.HostModelStreamReadResponse
+	if errUnmarshal := json.Unmarshal(result, &resp); errUnmarshal != nil {
+		return pluginapi.HostModelStreamReadResponse{}, fmt.Errorf("decode host.model.stream_read result: %w", errUnmarshal)
 	}
 	return resp, nil
 }
 
-func closeHostModelStream(host bridge.Host, streamID string) error {
-	errCall := host.Do(pluginabi.MethodHostModelStreamClose, pluginapi.HostModelStreamCloseRequest{StreamID: streamID}, nil)
+func closeHostModelStream(streamID string) error {
+	_, errCall := callHost(pluginabi.MethodHostModelStreamClose, pluginapi.HostModelStreamCloseRequest{StreamID: streamID})
 	return errCall
 }
 
@@ -729,8 +728,4 @@ func cloneValues(values url.Values) url.Values {
 		cloned[key] = append([]string(nil), items...)
 	}
 	return cloned
-}
-
-func legacyInit(host, plugin unsafe.Pointer) int {
-	return int(initLegacy((*C.cliproxy_host_api)(host), (*C.cliproxy_plugin_api)(plugin)))
 }

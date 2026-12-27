@@ -37,8 +37,7 @@ extern void cliproxyPluginShutdown(void);
 import "C"
 
 import (
-	"github.com/MoeForge/moego/json"
-	"github.com/router-for-me/CLIProxyAPI/v8/examples/plugin/internal/bridge"
+	"encoding/json"
 	"unsafe"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
@@ -73,7 +72,8 @@ type identifierResponse struct {
 
 func main() {}
 
-func initLegacy(host *C.cliproxy_host_api, plugin *C.cliproxy_plugin_api) C.int {
+//export cliproxy_plugin_init
+func cliproxy_plugin_init(host *C.cliproxy_host_api, plugin *C.cliproxy_plugin_api) C.int {
 	_ = host
 	if plugin == nil {
 		return 1
@@ -120,26 +120,15 @@ func cliproxyPluginFree(ptr unsafe.Pointer, len C.size_t) {
 func cliproxyPluginShutdown() {}
 
 func handleMethod(method string, request []byte) ([]byte, error) {
-	v, err := dispatch(method, bridge.Request{Raw: request})
-	if e, ok := err.(*pluginabi.Error); ok {
-		return errorEnvelope(e.Code, e.Message), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return okEnvelope(v)
-}
-
-func dispatch(method string, request bridge.Request) (any, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
-		return exampleRegistration(), nil
+		return okEnvelope(exampleRegistration())
 	case pluginabi.MethodFrontendAuthIdentifier:
-		return identifierResponse{Identifier: "example-frontend-auth-exclusive-go"}, nil
+		return okEnvelope(identifierResponse{Identifier: "example-frontend-auth-exclusive-go"})
 	case pluginabi.MethodFrontendAuthAuthenticate:
 		return authenticate(request)
 	default:
-		return nil, pluginabi.NewError("unknown_method", "unknown method: "+method)
+		return errorEnvelope("unknown_method", "unknown method: "+method), nil
 	}
 }
 
@@ -161,22 +150,22 @@ func exampleRegistration() registration {
 	}
 }
 
-func authenticate(request bridge.Request) (any, error) {
+func authenticate(request []byte) ([]byte, error) {
 	var req pluginapi.FrontendAuthRequest
-	if errUnmarshal := request.Decode(&req); errUnmarshal != nil {
-		return pluginapi.FrontendAuthResponse{Authenticated: false}, nil
+	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
+		return okEnvelope(pluginapi.FrontendAuthResponse{Authenticated: false})
 	}
 	if req.Headers.Get("X-Example-Frontend-Auth") != "exclusive" {
-		return pluginapi.FrontendAuthResponse{Authenticated: false}, nil
+		return okEnvelope(pluginapi.FrontendAuthResponse{Authenticated: false})
 	}
-	return pluginapi.FrontendAuthResponse{
+	return okEnvelope(pluginapi.FrontendAuthResponse{
 		Authenticated: true,
 		Principal:     "example-frontend-auth-exclusive-go",
 		Metadata: map[string]string{
 			"mode":     "exclusive",
 			"provider": "example-frontend-auth-exclusive-go",
 		},
-	}, nil
+	})
 }
 
 func okEnvelope(v any) ([]byte, error) {
@@ -202,8 +191,4 @@ func writeResponse(response *C.cliproxy_buffer, raw []byte) {
 	}
 	response.ptr = ptr
 	response.len = C.size_t(len(raw))
-}
-
-func legacyInit(host, plugin unsafe.Pointer) int {
-	return int(initLegacy((*C.cliproxy_host_api)(host), (*C.cliproxy_plugin_api)(plugin)))
 }

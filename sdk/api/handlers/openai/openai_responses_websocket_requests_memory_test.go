@@ -19,7 +19,7 @@ const (
 )
 
 var (
-	responsesWebsocketMergedInputSink       string
+	responsesWebsocketMergedInputSink       any
 	responsesWebsocketNormalizedRequestSink []byte
 )
 
@@ -313,7 +313,7 @@ func TestMergeResponsesWebsocketInputBoundsLargeTranscriptAllocations(t *testing
 					}
 					responsesWebsocketMergedInputSink = merged
 				}
-				responsesWebsocketMergedInputSink = ""
+				responsesWebsocketMergedInputSink = nil
 			})
 
 			const (

@@ -27,7 +27,7 @@ func ConvertInteractionsRequestToOpenAI(modelName string, inputRawJSON []byte, s
 	appendInteractionsInputToOpenAIMessages(&messageItems, root.Get("input"), forAntigravity)
 	translatorcommon.SetRawArrayItemsDoc(outDoc, "messages", messageItems)
 	copyInteractionsToolsToOpenAIDoc(outDoc, root, forAntigravity)
-	copyInteractionsGenerationConfigToOpenAIDoc(outDoc, root, forAntigravity)
+	copyInteractionsGenerationConfigToOpenAIDoc(outDoc, root)
 	copyInteractionsOpenAITopLevelDoc(outDoc, root)
 	return outDoc.Bytes(), nil
 }
@@ -188,7 +188,7 @@ func copyInteractionsToolsToOpenAIDoc(outDoc *ojson.Doc, root ojson.Result, forA
 	}
 }
 
-func copyInteractionsGenerationConfigToOpenAIDoc(outDoc *ojson.Doc, root ojson.Result, forAntigravity bool) {
+func copyInteractionsGenerationConfigToOpenAIDoc(outDoc *ojson.Doc, root ojson.Result) {
 	gen := root.Get("generation_config")
 	if !gen.Exists() {
 		gen = root.Get("generationConfig")
@@ -201,11 +201,8 @@ func copyInteractionsGenerationConfigToOpenAIDoc(outDoc *ojson.Doc, root ojson.R
 	if stop := firstExisting(gen.Get("stop_sequences"), gen.Get("stopSequences"), root.Get("stop")); stop.Exists() {
 		_ = outDoc.SetRaw("stop", stop.Raw)
 	}
-	if parsed, ok := translatorcommon.ParseInteractionsToolChoice(translatorcommon.FindInteractionsToolChoice(root)); ok {
-		if forAntigravity {
-			parsed = parsed.MapAllowedTools(translatorcommon.AntigravityUpstreamToolNameToClient)
-		}
-		translatorcommon.SetOpenAIChatToolChoiceDoc(outDoc, parsed)
+	if toolChoice := firstExisting(gen.Get("tool_choice"), root.Get("tool_choice")); toolChoice.Exists() {
+		_ = outDoc.SetRaw("tool_choice", toolChoice.Raw)
 	}
 	if effort := interactionsReasoningEffort(root, gen); effort != "" {
 		_ = outDoc.Set("reasoning_effort", effort)

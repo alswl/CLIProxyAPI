@@ -1,7 +1,6 @@
 package helps
 
 import (
-	"context"
 	"net/http"
 	"slices"
 	"strconv"
@@ -17,12 +16,6 @@ import (
 // ApplyCopilotThinking uses the selected account's capabilities, never a global
 // model entry that could belong to another Copilot account.
 func ApplyCopilotThinking(translators *translator.Registry, doc *ojson.Doc, route copilot.Route, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, stream, updatesChanged bool) error {
-	return ApplyCopilotThinkingContext(context.Background(), translators, doc, route, req, opts, stream, updatesChanged)
-}
-
-// ApplyCopilotThinkingContext uses the selected account's capabilities while
-// tagging thinking logs with the request ID from ctx.
-func ApplyCopilotThinkingContext(ctx context.Context, translators *translator.Registry, doc *ojson.Doc, route copilot.Route, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, stream, updatesChanged bool) error {
 	from, to := opts.SourceFormat.String(), route.Format.String()
 	summary := translatedRequestSummaryConfigDoc(translators, doc, req.Payload, opts.OriginalRequest, req.Model, from, to)
 	if route.Format == translator.FormatClaude && (!doc.Get("max_tokens").Exists() || !copilotHasOutputLimit(ojson.ParseBytes(req.Payload), opts.SourceFormat)) {
@@ -79,7 +72,7 @@ func ApplyCopilotThinkingContext(ctx context.Context, translators *translator.Re
 			}
 		}
 	}
-	return thinking.ApplyThinkingWithModelInfoAndSummaryDocContext(ctx, doc, req.Payload, req.Model, from, to, copilot.Provider, route.Info, summary, updatesChanged)
+	return thinking.ApplyThinkingWithModelInfoAndSummaryDoc(doc, req.Payload, req.Model, from, to, copilot.Provider, route.Info, summary, updatesChanged)
 }
 
 // Check source intent because the Claude translators also synthesize max_tokens.
@@ -213,10 +206,9 @@ func NormalizeCopilotRequest(doc *ojson.Doc, route copilot.Route, from translato
 }
 
 func SetCopilotInferenceHeaders(header http.Header, route copilot.Route, root ojson.Result, initiator string, turn CopilotTurn) {
-	header.Set("User-Agent", copilot.CLIUserAgent+" client/github/cli")
+	header.Set("User-Agent", copilot.CLIUserAgent+" client/sdk")
 	header.Set("Editor-Version", copilot.CLIEditor)
 	header.Set("Copilot-Integration-Id", "copilot-developer-cli")
-	header.Set("Copilot-Harness-Id", "copilot-sdk")
 	header.Set("X-GitHub-Api-Version", "2026-08-01")
 	if root.Get("stream").Bool() {
 		header.Set("X-Stainless-Helper-Method", "stream")
@@ -231,7 +223,7 @@ func SetCopilotInferenceHeaders(header http.Header, route copilot.Route, root oj
 	header.Set("X-Agent-Task-Id", turn.task.String())
 	header.Set("X-Client-Session-Id", turn.session.String())
 	path := "messages"
-	if route.Format == translator.FormatOpenAIResponse || route.Format == translator.FormatOpenAIDecisions {
+	if route.Format == translator.FormatOpenAIResponse {
 		path = "input"
 	}
 	for _, item := range root.Get(path).Array() {

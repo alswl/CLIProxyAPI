@@ -12,9 +12,8 @@ func init() {
 		Interactions,
 		ConvertClaudeRequestToInteractions,
 		interfaces.TranslateResponse{
-			Stream:     ConvertInteractionsResponseToClaude,
-			NonStream:  ConvertInteractionsResponseToClaudeNonStream,
-			TokenCount: ClaudeTokenCount,
+			Stream:    ConvertInteractionsResponseToClaude,
+			NonStream: ConvertInteractionsResponseToClaudeNonStream,
 		},
 	)
 }

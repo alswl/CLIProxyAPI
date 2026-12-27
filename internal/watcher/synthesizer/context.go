@@ -29,9 +29,7 @@ type SynthesisContext struct {
 	// Now is the current time for timestamps
 	Now time.Time
 	// IDGenerator generates stable IDs for auth entries
-	IDGenerator interface {
-		Next(kind string, parts ...string) (string, string)
-	}
+	IDGenerator *StableIDGenerator
 	// PluginAuthParser parses plugin-owned auth files
 	PluginAuthParser PluginAuthParser
 	// StrictFileParsing surfaces parse errors instead of silently skipping or falling back.

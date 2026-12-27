@@ -2,8 +2,6 @@ package openai
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,8 +33,6 @@ func issue6332ToolFrame() string {
 
 func issue6332ReviewBase(t *testing.T, url string) (*handlers.BaseAPIHandler, *cliproxyauth.Manager) {
 	t.Helper()
-	cache.ClearAntigravityCredentialSignatures()
-	t.Cleanup(cache.ClearAntigravityCredentialSignatures)
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(runtimeexecutor.NewAntigravityExecutor(&config.Config{}))
 	auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "antigravity", Status: cliproxyauth.StatusActive, Metadata: map[string]any{"access_token": "token", "expired": time.Now().Add(time.Hour).Format(time.RFC3339), "project_id": "project"}, Attributes: map[string]string{"base_url": url}}
@@ -301,11 +297,7 @@ func TestIssue6332Review7CleanEOFNoFinishReasonCommitsReplay(t *testing.T) {
 	if !strings.Contains(writer.Body.String(), "response.completed") {
 		t.Fatalf("expected synthetic EOF completion: %s", writer.Body.String())
 	}
-	grantSum := sha256.Sum256([]byte("\x00token"))
-	sigScope := "id:" + t.Name() + "\x00grant:" + hex.EncodeToString(grantSum[:8]) + "\x00project"
-	scopeSum := sha256.Sum256([]byte(sigScope))
-	replayKey := "auth:" + hex.EncodeToString(scopeSum[:]) + ":responses:" + t.Name()
-	items, ok := cache.GetAntigravityReasoningReplayItems(issue6332ReviewModel, replayKey)
+	items, ok := cache.GetAntigravityReasoningReplayItems(issue6332ReviewModel, "responses:"+t.Name())
 	if !ok || len(items) == 0 {
 		t.Fatalf("clean-EOF tool stream without finishReason did not commit replay items (ok=%v)", ok)
 	}

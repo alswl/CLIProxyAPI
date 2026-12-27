@@ -2,7 +2,6 @@
 package thinking
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -37,10 +36,6 @@ import (
 //   - Level-only model + Budget config → Budget converted to Level
 //   - Hybrid model → preserve original format when the target protocol accepts it
 func ValidateConfig(config ThinkingConfig, modelInfo *registry.ModelInfo, fromFormat, toFormat string, fromSuffix bool) (*ThinkingConfig, error) {
-	return validateConfig(context.Background(), config, modelInfo, fromFormat, toFormat, fromSuffix)
-}
-
-func validateConfig(ctx context.Context, config ThinkingConfig, modelInfo *registry.ModelInfo, fromFormat, toFormat string, fromSuffix bool) (*ThinkingConfig, error) {
 	fromFormat, toFormat = strings.ToLower(strings.TrimSpace(fromFormat)), strings.ToLower(strings.TrimSpace(toFormat))
 	model := "unknown"
 	support := (*registry.ThinkingSupport)(nil)
@@ -91,11 +86,6 @@ func validateConfig(ctx context.Context, config ThinkingConfig, modelInfo *regis
 	originalMode := config.Mode
 	if config.Mode == ModeLevel {
 		normalizedLevel := ThinkingLevel(strings.ToLower(strings.TrimSpace(string(config.Level))))
-		// Codex sends Persistent as "disabled" on the wire, not as a ranked level or ModeNone.
-		if normalizedLevel == "disabled" && !fromSuffix && isResponsesFormat(fromFormat) && toFormat == "codex" && HasLevel(support.Modes, "persistent") {
-			config.Level = normalizedLevel
-			return &config, nil
-		}
 		if !userDefined || normalizedLevel == LevelNone || normalizedLevel == LevelAuto {
 			config.Level = normalizedLevel
 		}
@@ -130,7 +120,7 @@ func validateConfig(ctx context.Context, config ThinkingConfig, modelInfo *regis
 	}
 
 	if config.Mode == ModeLevel && toHasLevelSupport && (originalMode == ModeBudget || allowClampUnsupported) {
-		config.Level = clampLevel(ctx, config.Level, modelInfo, toFormat)
+		config.Level = ClampLevel(config.Level, modelInfo, toFormat)
 	}
 
 	budgetDerivedFromLevel := config.Mode == ModeBudget && originalMode == ModeLevel
@@ -176,13 +166,13 @@ func validateConfig(ctx context.Context, config ThinkingConfig, modelInfo *regis
 
 	// Convert ModeAuto to mid-range if dynamic not allowed
 	if config.Mode == ModeAuto && !support.DynamicAllowed {
-		config = convertAutoToMidRange(ctx, config, support, toFormat, model)
+		config = convertAutoToMidRange(config, support, toFormat, model)
 		// The canonical mid-range level may not be present in a model's discrete
 		// level subset (for example, Levels=[low, high]). Clamp the generated
 		// fallback just like a budget-derived level so providers never receive an
 		// unsupported value.
 		if config.Mode == ModeLevel && len(support.Levels) > 0 && !isLevelSupported(string(config.Level), support.Levels) {
-			config.Level = clampLevel(ctx, config.Level, modelInfo, toFormat)
+			config.Level = ClampLevel(config.Level, modelInfo, toFormat)
 		}
 	}
 
@@ -208,7 +198,7 @@ func validateConfig(ctx context.Context, config ThinkingConfig, modelInfo *regis
 	} else {
 		switch config.Mode {
 		case ModeBudget, ModeAuto, ModeNone:
-			config.Budget = clampBudget(ctx, config.Budget, modelInfo, toFormat)
+			config.Budget = clampBudget(config.Budget, modelInfo, toFormat)
 		}
 
 		// ModeNone for a model that cannot be disabled falls back to the lowest
@@ -236,13 +226,13 @@ func validateConfig(ctx context.Context, config ThinkingConfig, modelInfo *regis
 // Logging:
 //   - Debug level when conversion occurs
 //   - Fields: original_mode, clamped_to, reason
-func convertAutoToMidRange(ctx context.Context, config ThinkingConfig, support *registry.ThinkingSupport, provider, model string) ThinkingConfig {
+func convertAutoToMidRange(config ThinkingConfig, support *registry.ThinkingSupport, provider, model string) ThinkingConfig {
 	// For level-only models (has Levels but no Min/Max range), use ModeLevel with medium
 	if len(support.Levels) > 0 && support.Min == 0 && support.Max == 0 {
 		config.Mode = ModeLevel
 		config.Level = LevelMedium
 		config.Budget = 0
-		thinkingLogWithFields(ctx, log.Fields{
+		log.WithFields(log.Fields{
 			"provider":      provider,
 			"model":         model,
 			"original_mode": "auto",
@@ -263,7 +253,7 @@ func convertAutoToMidRange(ctx context.Context, config ThinkingConfig, support *
 		config.Mode = ModeBudget
 		config.Budget = mid
 	}
-	thinkingLogWithFields(ctx, log.Fields{
+	log.WithFields(log.Fields{
 		"provider":      provider,
 		"model":         model,
 		"original_mode": "auto",
@@ -295,16 +285,6 @@ func lowestSupportedLevel(supported []string) (ThinkingLevel, bool) {
 // ClampLevel clamps the given level to the nearest supported level.
 // On tie, prefers the lower level.
 func ClampLevel(level ThinkingLevel, modelInfo *registry.ModelInfo, provider string) ThinkingLevel {
-	return clampLevel(context.Background(), level, modelInfo, provider)
-}
-
-// ClampLevelContext clamps the given level to the nearest supported level while
-// tagging debug logs with the request ID from ctx.
-func ClampLevelContext(ctx context.Context, level ThinkingLevel, modelInfo *registry.ModelInfo, provider string) ThinkingLevel {
-	return clampLevel(ctx, level, modelInfo, provider)
-}
-
-func clampLevel(ctx context.Context, level ThinkingLevel, modelInfo *registry.ModelInfo, provider string) ThinkingLevel {
 	model := "unknown"
 	var supported []string
 	if modelInfo != nil {
@@ -336,7 +316,7 @@ func clampLevel(ctx context.Context, level ThinkingLevel, modelInfo *registry.Mo
 
 	if bestIdx >= 0 {
 		clamped := standardLevelOrder[bestIdx]
-		thinkingLogWithFields(ctx, log.Fields{
+		log.WithFields(log.Fields{
 			"provider":       provider,
 			"model":          model,
 			"original_value": string(level),
@@ -348,7 +328,7 @@ func clampLevel(ctx context.Context, level ThinkingLevel, modelInfo *registry.Mo
 }
 
 // clampBudget clamps a budget value to the model's supported range.
-func clampBudget(ctx context.Context, value int, modelInfo *registry.ModelInfo, provider string) int {
+func clampBudget(value int, modelInfo *registry.ModelInfo, provider string) int {
 	model := "unknown"
 	support := (*registry.ThinkingSupport)(nil)
 	if modelInfo != nil {
@@ -368,7 +348,7 @@ func clampBudget(ctx context.Context, value int, modelInfo *registry.ModelInfo, 
 
 	min, max := support.Min, support.Max
 	if value == 0 && !support.ZeroAllowed {
-		thinkingLogWithFields(ctx, log.Fields{
+		log.WithFields(log.Fields{
 			"provider":       provider,
 			"model":          model,
 			"original_value": value,
@@ -388,11 +368,11 @@ func clampBudget(ctx context.Context, value int, modelInfo *registry.ModelInfo, 
 		if value == 0 && support.ZeroAllowed {
 			return 0
 		}
-		logClamp(ctx, provider, model, value, min, min, max)
+		logClamp(provider, model, value, min, min, max)
 		return min
 	}
 	if value > max {
-		logClamp(ctx, provider, model, value, max, min, max)
+		logClamp(provider, model, value, max, min, max)
 		return max
 	}
 	return value
@@ -477,8 +457,8 @@ func abs(x int) int {
 	return x
 }
 
-func logClamp(ctx context.Context, provider, model string, original, clampedTo, min, max int) {
-	thinkingLogWithFields(ctx, log.Fields{
+func logClamp(provider, model string, original, clampedTo, min, max int) {
+	log.WithFields(log.Fields{
 		"provider":       provider,
 		"model":          model,
 		"original_value": original,

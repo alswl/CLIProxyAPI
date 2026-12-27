@@ -37,29 +37,18 @@ func RewriteCodexOrphanDelegationInput(ctx context.Context, headers http.Header,
 // RewriteCodexOrphanDelegationInputDoc converts orphan Codex delegation outputs in doc
 // into standard user messages in place.
 func RewriteCodexOrphanDelegationInputDoc(doc *ojson.Doc, ctx context.Context, headers http.Header, enabled bool) bool {
-	_, changed := RewriteCodexOrphanDelegationInputDocWithItems(doc, nil, ctx, headers, enabled)
-	return changed
-}
-
-// RewriteCodexOrphanDelegationInputDocWithItems behaves like
-// RewriteCodexOrphanDelegationInputDoc while reusing and refreshing inputItems.
-func RewriteCodexOrphanDelegationInputDocWithItems(doc *ojson.Doc, inputItems []ojson.Result, ctx context.Context, headers http.Header, enabled bool) ([]ojson.Result, bool) {
 	if !enabled || doc == nil || doc.Len() == 0 || !isCodexCollabSpawnSubagent(ctx, headers) {
-		return inputItems, false
+		return false
 	}
 
-	callerSupplied := inputItems != nil
-	items := inputItems
-	if !callerSupplied {
-		input := doc.Get("input")
-		if !input.IsArray() {
-			return nil, false
-		}
-		items = input.Array()
+	input := doc.Get("input")
+	if !input.IsArray() {
+		return false
 	}
 
+	inputItems := input.Array()
 	availableCalls := make(map[string]int)
-	for _, item := range items {
+	for _, item := range inputItems {
 		if item.Get("type").String() == "function_call" {
 			callID := item.Get("call_id").String()
 			if strings.TrimSpace(callID) != "" {
@@ -69,7 +58,7 @@ func RewriteCodexOrphanDelegationInputDocWithItems(doc *ojson.Doc, inputItems []
 	}
 
 	changed := false
-	for itemIndex, item := range items {
+	for itemIndex, item := range inputItems {
 		if item.Get("type").String() != "function_call_output" {
 			continue
 		}
@@ -90,19 +79,15 @@ func RewriteCodexOrphanDelegationInputDocWithItems(doc *ojson.Doc, inputItems []
 		itemPath := fmt.Sprintf("input.%d", itemIndex)
 		fullText := buildCodexOrphanUserMessageText(toolLabel, item.Get("output"))
 		if errSet := doc.SetRawBytes(itemPath, []byte(`{"type":"message","role":"user","content":[{"type":"input_text","text":""}]}`)); errSet != nil {
-			return nil, false
+			return false
 		}
 		if errSet := doc.Set(itemPath+".content.0.text", fullText); errSet != nil {
-			return nil, false
+			return false
 		}
-		items[itemIndex] = doc.Get(itemPath)
 		changed = true
 	}
 
-	if !changed && !callerSupplied {
-		return nil, false
-	}
-	return items, changed
+	return changed
 }
 
 func codexSubagentHeader(ctx context.Context, headers http.Header) string {

@@ -6,7 +6,6 @@
 package chat_completions
 
 import (
-	"context"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
@@ -14,19 +13,12 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 const (
 	defaultClaudeChatMaxTokens = 32000
 	defaultFableChatMaxTokens  = 64000
 )
-
-// WithTopLevelSystemItems pins, for one request, whether every system-level
-// Chat Completions message becomes a top-level Claude system block.
-func WithTopLevelSystemItems(ctx context.Context, topLevel bool) context.Context {
-	return common.WithClaudeTopLevelSystemItems(ctx, topLevel)
-}
 
 // ConvertOpenAIRequestToClaude parses and transforms an OpenAI Chat Completions API request into Claude Code API format.
 // It extracts the model name, system instruction, message contents, and tool declarations
@@ -46,30 +38,17 @@ func WithTopLevelSystemItems(ctx context.Context, topLevel bool) context.Context
 // Returns:
 //   - []byte: The transformed request data in Claude Code API format
 func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream bool) ([]byte, error) {
-	return convertOpenAIRequestToClaude(context.Background(), modelName, inputRawJSON, stream, false)
+	return convertOpenAIRequestToClaude(modelName, inputRawJSON, stream, false)
+
 }
 
 // ConvertOpenAIRequestToClaudeWithCompat preserves assistant reasoning content
 // as an unsigned thinking block for configured compatibility endpoints.
 func ConvertOpenAIRequestToClaudeWithCompat(modelName string, inputRawJSON []byte, stream bool) ([]byte, error) {
-	return convertOpenAIRequestToClaude(context.Background(), modelName, inputRawJSON, stream, true)
+	return convertOpenAIRequestToClaude(modelName, inputRawJSON, stream, true)
 }
 
-// ConvertOpenAIRequestEnvelopeToClaude translates with any per-request system
-// placement policy pinned in ctx.
-func ConvertOpenAIRequestEnvelopeToClaude(ctx context.Context, req sdktranslator.RequestEnvelope) sdktranslator.RequestEnvelope {
-	req.Body, req.Err = convertOpenAIRequestToClaude(ctx, req.Model, req.Body, req.Stream, false)
-	return req
-}
-
-// ConvertOpenAIRequestToClaudeWithCompatContext is
-// ConvertOpenAIRequestToClaudeWithCompat with any per-request system placement
-// policy pinned in ctx.
-func ConvertOpenAIRequestToClaudeWithCompatContext(ctx context.Context, modelName string, inputRawJSON []byte, stream bool) ([]byte, error) {
-	return convertOpenAIRequestToClaude(ctx, modelName, inputRawJSON, stream, true)
-}
-
-func convertOpenAIRequestToClaude(ctx context.Context, modelName string, inputRawJSON []byte, stream, preserveEmptyThinkingBlocks bool) ([]byte, error) {
+func convertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream, preserveEmptyThinkingBlocks bool) ([]byte, error) {
 	rawJSON := inputRawJSON
 	var drops common.UserTurnDrops
 
@@ -189,17 +168,15 @@ func convertOpenAIRequestToClaude(ctx context.Context, modelName string, inputRa
 		emittedToolResults := map[string]struct{}{}
 
 		messageAccumulator := common.NewClaudeMessageAccumulator(int(root.Get("messages.#").Int()))
-		topLevelSystem := common.ClaudeTopLevelSystemItemsFor(ctx, modelName)
-		conversationStarted := false
 		messages.ForEach(func(_, message ojson.Result) bool {
 			role := message.Get("role").String()
 			contentResult := message.Get("content")
 
 			switch role {
 			// Developer messages rank with system messages in OpenAI's instruction
-			// hierarchy. Leading messages become top-level Claude system blocks,
-			// while mid-session messages stay in place as role=system turns after a
-			// user turn unless topLevelSystem pins the top-level path.
+			// hierarchy, so both become top-level Claude system blocks. Dropping the
+			// developer role, as this translator used to, silently removed operator
+			// instructions from the upstream request.
 			case "system", "developer":
 				systemStart := len(systemBlocks)
 				if contentResult.Exists() && contentResult.Type == ojson.String && strings.TrimSpace(contentResult.String()) != "" {
@@ -235,14 +212,7 @@ func convertOpenAIRequestToClaude(ctx context.Context, modelName string, inputRa
 						}
 					}
 				}
-				// Keep mid-session instructions in place so append-only conversations
-				// keep a stable prompt-cache prefix after translation.
-				if conversationStarted && !topLevelSystem && len(systemBlocks) > systemStart {
-					messageAccumulator.QueueSystemTurn(systemBlocks[systemStart:])
-					systemBlocks = systemBlocks[:systemStart]
-				}
 			case "user", "assistant":
-				conversationStarted = true
 				contentBlocks := make([][]byte, 0, 4)
 				if preserveEmptyThinkingBlocks && role == "assistant" {
 					if reasoningContent := message.Get("reasoning_content"); reasoningContent.Type == ojson.String && strings.TrimSpace(reasoningContent.String()) != "" {
@@ -324,7 +294,6 @@ func convertOpenAIRequestToClaude(ctx context.Context, modelName string, inputRa
 				messageAccumulator.Append(msg)
 
 			case "tool":
-				conversationStarted = true
 				// Handle tool result messages conversion
 				rawID := message.Get("tool_call_id").String()
 				toolCallID := util.SanitizeClaudeToolID(rawID)
@@ -361,7 +330,6 @@ func convertOpenAIRequestToClaude(ctx context.Context, modelName string, inputRa
 		})
 
 		messageBlocks = messageAccumulator.Messages()
-		systemBlocks = append(systemBlocks, messageAccumulator.UnemittedSystemBlocks()...)
 	}
 
 	responseFormat := root.Get("response_format")

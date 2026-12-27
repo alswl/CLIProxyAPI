@@ -14,10 +14,9 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
-	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/sync/singleflight"
 )
 
 // OAuth configuration constants for Claude/Anthropic
@@ -46,7 +45,7 @@ const (
 )
 
 var (
-	claudeRefreshGroup baseauth.RefreshSingleFlight[*ClaudeTokenData]
+	claudeRefreshGroup singleflight.Group
 	claudeRefreshMu    sync.Mutex
 	claudeRefreshBlock = make(map[string]time.Time)
 )
@@ -65,28 +64,11 @@ func (e *refreshHTTPError) Retryable() bool {
 	return e != nil && e.retryable
 }
 
-func (e *refreshHTTPError) StatusCode() int {
-	if e == nil {
-		return 0
-	}
-	return e.status
-}
-
-func (e *refreshHTTPError) ErrorCode() string {
-	if e == nil {
-		return ""
-	}
-	if e.status == http.StatusBadRequest && cliproxyauth.IsClaudeAccountOnHoldOAuthBody(e.message) {
-		return cliproxyauth.ClaudeAccountOnHoldErrorCode
-	}
-	return ""
-}
-
 func resetClaudeRefreshState() {
 	claudeRefreshMu.Lock()
 	defer claudeRefreshMu.Unlock()
 	claudeRefreshBlock = make(map[string]time.Time)
-	claudeRefreshGroup.Clear()
+	claudeRefreshGroup = singleflight.Group{}
 }
 
 func claudeRefreshBlockedUntil(refreshToken string) time.Time {
@@ -157,10 +139,8 @@ type tokenResponse struct {
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int    `json:"expires_in"`
 	Organization struct {
-		UUID             string `json:"uuid"`
-		Name             string `json:"name"`
-		OrganizationType string `json:"organization_type"`
-		RateLimitTier    string `json:"rate_limit_tier"`
+		UUID string `json:"uuid"`
+		Name string `json:"name"`
 	} `json:"organization"`
 	Account struct {
 		UUID         string `json:"uuid"`
@@ -187,10 +167,8 @@ type OAuthProfile struct {
 		Email string `json:"email"`
 	} `json:"account"`
 	Organization struct {
-		UUID             string `json:"uuid"`
-		Name             string `json:"name"`
-		OrganizationType string `json:"organization_type"`
-		RateLimitTier    string `json:"rate_limit_tier"`
+		UUID string `json:"uuid"`
+		Name string `json:"name"`
 	} `json:"organization"`
 }
 
@@ -486,15 +464,12 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		AccountUUID:      tokenResp.Account.UUID,
 		OrganizationUUID: tokenResp.Organization.UUID,
 		OrganizationName: tokenResp.Organization.Name,
-		OrganizationType: strings.TrimSpace(tokenResp.Organization.OrganizationType),
-		RateLimitTier:    strings.TrimSpace(tokenResp.Organization.RateLimitTier),
 		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
 
 	// Replay the native login companion lookups and let the profile response win
 	// where it carries identity the token response omitted.
 	if profile := o.inspectOAuthAccount(ctx, tokenResp.AccessToken); profile != nil {
-		tokenData.ProfileResolved = true
 		if value := strings.TrimSpace(profile.Account.UUID); value != "" {
 			tokenData.AccountUUID = value
 		}
@@ -507,10 +482,6 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		if value := strings.TrimSpace(profile.Organization.Name); value != "" {
 			tokenData.OrganizationName = value
 		}
-		// Treat a successful profile lookup as authoritative for both plan fields
-		// so a field omitted by profile is never mixed with a value from tokenResp.
-		tokenData.OrganizationType = strings.TrimSpace(profile.Organization.OrganizationType)
-		tokenData.RateLimitTier = strings.TrimSpace(profile.Organization.RateLimitTier)
 	}
 
 	// Create auth bundle.
@@ -549,27 +520,20 @@ func (o *ClaudeAuth) RefreshTokens(ctx context.Context, refreshToken string) (*C
 		}
 	}
 
-	skipReadiness := baseauth.ShouldSkipRefreshReadiness(ctx)
-	tokenData, err := claudeRefreshGroup.Do(
-		ctx,
-		refreshToken,
-		skipReadiness,
-		func(callCtx context.Context) error {
-			readinessCtx, cancelReadiness := context.WithTimeout(context.WithoutCancel(callCtx), claudeRefreshTimeout)
-			defer cancelReadiness()
-			return claudeRefreshReadiness(readinessCtx)
-		},
-		func(callCtx context.Context) (*ClaudeTokenData, error) {
-			refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(callCtx), claudeRefreshTimeout)
-			defer cancelRefresh()
-			refreshCtx = context.WithValue(refreshCtx, claudeRefreshHandshakeTimeoutContextKey{}, claudeRefreshHandshakeTimeout)
-			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
-		},
-	)
+	result, err, _ := claudeRefreshGroup.Do(refreshToken, func() (interface{}, error) {
+		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), claudeRefreshTimeout)
+		defer cancelRefresh()
+		if errReadiness := claudeRefreshReadiness(refreshCtx); errReadiness != nil {
+			return nil, errReadiness
+		}
+		refreshCtx = context.WithValue(refreshCtx, claudeRefreshHandshakeTimeoutContextKey{}, claudeRefreshHandshakeTimeout)
+		return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if tokenData == nil {
+	tokenData, ok := result.(*ClaudeTokenData)
+	if !ok || tokenData == nil {
 		return nil, fmt.Errorf("token refresh failed: invalid single-flight result")
 	}
 	return tokenData, nil
@@ -641,38 +605,19 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 		tokenResp.RefreshToken = refreshToken
 	}
 	tokenData := &ClaudeTokenData{
-		AccessToken:      tokenResp.AccessToken,
-		RefreshToken:     tokenResp.RefreshToken,
-		Email:            tokenResp.Account.EmailAddress,
-		AccountUUID:      tokenResp.Account.UUID,
-		OrganizationUUID: tokenResp.Organization.UUID,
-		OrganizationName: tokenResp.Organization.Name,
-		OrganizationType: strings.TrimSpace(tokenResp.Organization.OrganizationType),
-		RateLimitTier:    strings.TrimSpace(tokenResp.Organization.RateLimitTier),
-		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
+		AccessToken:  tokenResp.AccessToken,
+		RefreshToken: tokenResp.RefreshToken,
+		Expire:       time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
 	profile, errProfile := o.FetchOAuthProfile(ctx, tokenResp.AccessToken)
 	if errProfile != nil {
 		log.Warnf("fetch Claude OAuth profile after refresh: %v", errProfile)
 		return tokenData, nil
 	}
-	tokenData.ProfileResolved = true
-	if value := strings.TrimSpace(profile.Account.Email); value != "" {
-		tokenData.Email = value
-	}
-	if value := strings.TrimSpace(profile.Account.UUID); value != "" {
-		tokenData.AccountUUID = value
-	}
-	if value := strings.TrimSpace(profile.Organization.UUID); value != "" {
-		tokenData.OrganizationUUID = value
-	}
-	if value := strings.TrimSpace(profile.Organization.Name); value != "" {
-		tokenData.OrganizationName = value
-	}
-	// Treat a successful profile lookup as authoritative for both plan fields
-	// so a field omitted by profile is never mixed with a value from tokenResp.
-	tokenData.OrganizationType = strings.TrimSpace(profile.Organization.OrganizationType)
-	tokenData.RateLimitTier = strings.TrimSpace(profile.Organization.RateLimitTier)
+	tokenData.Email = profile.Account.Email
+	tokenData.AccountUUID = profile.Account.UUID
+	tokenData.OrganizationUUID = profile.Organization.UUID
+	tokenData.OrganizationName = profile.Organization.Name
 	return tokenData, nil
 }
 
@@ -694,8 +639,6 @@ func (o *ClaudeAuth) CreateTokenStorage(bundle *ClaudeAuthBundle) *ClaudeTokenSt
 		AccountUUID:      bundle.TokenData.AccountUUID,
 		OrganizationUUID: bundle.TokenData.OrganizationUUID,
 		OrganizationName: bundle.TokenData.OrganizationName,
-		OrganizationType: strings.TrimSpace(bundle.TokenData.OrganizationType),
-		RateLimitTier:    strings.TrimSpace(bundle.TokenData.RateLimitTier),
 		DeviceIDs:        append([]string(nil), bundle.DeviceIDs...),
 		Expire:           bundle.TokenData.Expire,
 	}
@@ -772,24 +715,5 @@ func (o *ClaudeAuth) UpdateTokenStorage(storage *ClaudeTokenStorage, tokenData *
 	if tokenData.OrganizationName != "" {
 		storage.OrganizationName = tokenData.OrganizationName
 	}
-	organizationType := strings.TrimSpace(tokenData.OrganizationType)
-	rateLimitTier := strings.TrimSpace(tokenData.RateLimitTier)
-	if tokenData.ProfileResolved {
-		storage.OrganizationType = organizationType
-		storage.RateLimitTier = rateLimitTier
-	} else {
-		prevOrganizationType := strings.TrimSpace(storage.OrganizationType)
-		if organizationType != "" {
-			storage.OrganizationType = organizationType
-		}
-		if rateLimitTier != "" {
-			storage.RateLimitTier = rateLimitTier
-		} else if organizationType != "" && prevOrganizationType != "" && organizationType != prevOrganizationType {
-			storage.RateLimitTier = ""
-		}
-	}
 	storage.Expire = tokenData.Expire
 }
-
-// SetHTTPClient supplies a host-owned credential acquisition client.
-func (a *ClaudeAuth) SetHTTPClient(client *http.Client) { a.httpClient = client }

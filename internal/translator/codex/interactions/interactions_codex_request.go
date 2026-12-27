@@ -25,8 +25,7 @@ func convertInteractionsRequestToCodex(modelName string, inputRawJSON []byte, st
 	if stream || root.Get("stream").Bool() {
 		_ = outDoc.Set("stream", true)
 	}
-	copyInteractionsGenerationConfigToCodexDoc(outDoc, root)
-	hasToolChoice := setInteractionsToolChoiceOnCodexDoc(outDoc, root, translatorcommon.FindInteractionsToolChoice(root))
+	hasToolChoice := copyInteractionsGenerationConfigToCodexDoc(outDoc, root)
 	signatureTargetModel := translatorcommon.ResolveCodexReplayTargetModel(modelName, inputRawJSON)
 	systemText := interactionsCodexSystemText(root)
 	inputSize := root.Get("input.#").Int()
@@ -77,7 +76,7 @@ func interactionsCodexSystemText(root ojson.Result) string {
 	return ""
 }
 
-func copyInteractionsGenerationConfigToCodexDoc(doc *ojson.Doc, root ojson.Result) {
+func copyInteractionsGenerationConfigToCodexDoc(doc *ojson.Doc, root ojson.Result) bool {
 	cfg := root.Get("generation_config")
 	if !cfg.Exists() {
 		cfg = root.Get("generationConfig")
@@ -86,7 +85,7 @@ func copyInteractionsGenerationConfigToCodexDoc(doc *ojson.Doc, root ojson.Resul
 		if reasoning := root.Get("reasoning"); reasoning.Exists() {
 			_ = doc.SetRawBytes("reasoning", []byte(reasoning.Raw))
 		}
-		return
+		return false
 	}
 	if reasoning := cfg.Get("reasoning"); reasoning.Exists() {
 		_ = doc.SetRawBytes("reasoning", []byte(reasoning.Raw))
@@ -120,18 +119,21 @@ func copyInteractionsGenerationConfigToCodexDoc(doc *ojson.Doc, root ojson.Resul
 		{"text", "text"},
 		{"verbosity", "text.verbosity"},
 		{"truncation", "truncation"},
+		{"tool_choice", "tool_choice"},
+		{"toolChoice", "tool_choice"},
+		{"service_tier", "service_tier"},
+		{"serviceTier", "service_tier"},
 	}
-	for _, sourcePath := range []string{"service_tier", "serviceTier"} {
-		if tier := translatorcommon.NormalizeCodexServiceTier(cfg.Get(sourcePath)); tier != "" {
-			_ = doc.Set("service_tier", tier)
-			break
-		}
-	}
+	hasToolChoice := false
 	for _, paths := range copyRawPaths {
 		if value := cfg.Get(paths.sourcePath); value.Exists() && !doc.Get(paths.targetPath).Exists() {
 			_ = doc.SetRawBytes(paths.targetPath, []byte(value.Raw))
+			if paths.targetPath == "tool_choice" {
+				hasToolChoice = true
+			}
 		}
 	}
+	return hasToolChoice
 }
 
 func interactionsCodexReasoningEffort(cfg ojson.Result) string {
@@ -369,121 +371,6 @@ func appendInteractionsFunctionResultToCodex(items *[][]byte, step ojson.Result)
 	*items = append(*items, itemDoc.Bytes())
 }
 
-// isCodexPassthroughHostedTool reports whether tool is a native OpenAI Responses
-// / Codex hosted tool declaration safe to forward to Codex. Google Interactions
-// built-in schemas that share a type name (e.g. Google file_search using
-// file_search_store_names instead of OpenAI vector_store_ids) are rejected.
-func isCodexPassthroughHostedTool(tool ojson.Result) (string, bool) {
-	if !tool.IsObject() {
-		return "", false
-	}
-	toolType := strings.ToLower(strings.TrimSpace(tool.Get("type").String()))
-	if !translatorcommon.IsOpenAIResponsesHostedToolType(toolType) {
-		return "", false
-	}
-	if toolType == "file_search" {
-		if tool.Get("file_search_store_names").Exists() || !tool.Get("vector_store_ids").IsArray() {
-			return "", false
-		}
-	}
-	if toolType == "tool_search" && (tool.Get("name").Exists() || strings.EqualFold(strings.TrimSpace(tool.Get("execution").String()), "client")) {
-		return "", false
-	}
-	if toolType == "computer_use" && tool.Get("excluded_predefined_functions").Exists() {
-		return "", false
-	}
-	return toolType, true
-}
-
-func isInteractionsFunctionTool(tool ojson.Result) bool {
-	toolType := strings.ToLower(strings.TrimSpace(tool.Get("type").String()))
-	return toolType == "" || toolType == "function"
-}
-
-func codexDeclaredToolMaps(root ojson.Result) (declaredFuncs map[string]struct{}, declaredHosted map[string]struct{}, excludedNamed map[string]struct{}) {
-	declaredFuncs = make(map[string]struct{})
-	declaredHosted = make(map[string]struct{})
-	excludedNamed = make(map[string]struct{})
-	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
-		tools.ForEach(func(_, tool ojson.Result) bool {
-			if decls := tool.Get("function_declarations"); decls.Exists() && decls.IsArray() {
-				decls.ForEach(func(_, decl ojson.Result) bool {
-					if name := decl.Get("name").String(); strings.TrimSpace(name) != "" {
-						declaredFuncs[name] = struct{}{}
-					}
-					return true
-				})
-				return true
-			}
-			if decls := tool.Get("functionDeclarations"); decls.Exists() && decls.IsArray() {
-				decls.ForEach(func(_, decl ojson.Result) bool {
-					if name := decl.Get("name").String(); strings.TrimSpace(name) != "" {
-						declaredFuncs[name] = struct{}{}
-					}
-					return true
-				})
-				return true
-			}
-			if name := tool.Get("name").String(); strings.TrimSpace(name) != "" {
-				if isInteractionsFunctionTool(tool) {
-					declaredFuncs[name] = struct{}{}
-					return true
-				}
-				excludedNamed[name] = struct{}{}
-			}
-			if toolType, ok := isCodexPassthroughHostedTool(tool); ok {
-				declaredHosted[toolType] = struct{}{}
-			}
-			return true
-		})
-	}
-	return declaredFuncs, declaredHosted, excludedNamed
-}
-
-func setInteractionsToolChoiceOnCodexDoc(doc *ojson.Doc, root ojson.Result, toolChoice ojson.Result) bool {
-	parsed, ok := translatorcommon.ParseInteractionsToolChoice(toolChoice)
-	if !ok {
-		return false
-	}
-	declaredFuncs, declaredHosted, excludedNamed := codexDeclaredToolMaps(root)
-	hasInputTools := root.Get("tools").IsArray() && len(root.Get("tools").Array()) > 0
-	// If every declared tool was filtered out, fail closed instead of leaving a
-	// dangling "required" that could force an auto-injected hosted tool.
-	if hasInputTools && parsed.Mode == "any" && len(declaredFuncs) == 0 && len(declaredHosted) == 0 {
-		parsed = translatorcommon.InteractionsToolChoice{Mode: "none"}
-	}
-	isHosted := func(name string) bool {
-		if _, isFunc := declaredFuncs[name]; isFunc {
-			return false
-		}
-		normalized := strings.ToLower(strings.TrimSpace(name))
-		if _, isDeclHosted := declaredHosted[normalized]; isDeclHosted {
-			return true
-		}
-		if hasInputTools {
-			return false
-		}
-		return translatorcommon.IsOpenAIResponsesHostedToolType(normalized)
-	}
-	parsed = parsed.MapAllowedTools(func(name string) string {
-		if _, isFunc := declaredFuncs[name]; isFunc {
-			return shortenCodexToolNameIfNeeded(name)
-		}
-		if isHosted(name) {
-			return name
-		}
-		if _, isExcluded := excludedNamed[name]; isExcluded {
-			return ""
-		}
-		// Drop Google-only or unsupported hosted tool names when no Codex declaration exists.
-		if translatorcommon.IsInteractionsBuiltinToolName(name) || (hasInputTools && translatorcommon.IsOpenAIResponsesHostedToolType(name)) {
-			return ""
-		}
-		return shortenCodexToolNameIfNeeded(name)
-	})
-	return translatorcommon.SetOpenAIResponsesToolChoiceWithHostedDoc(doc, parsed, isHosted)
-}
-
 func copyInteractionsToolsToCodexDoc(doc *ojson.Doc, root ojson.Result, hasToolChoice bool) {
 	tools := root.Get("tools")
 	if !tools.Exists() {
@@ -493,47 +380,32 @@ func copyInteractionsToolsToCodexDoc(doc *ojson.Doc, root ojson.Result, hasToolC
 		_ = doc.SetRawBytes("tools", []byte(tools.Raw))
 		return
 	}
-	var toolItems [][]byte
-	hasFunctionDecl := false
-	appendMarshaled := func(decl map[string]any) {
-		if raw, errMarshal := json.Marshal(decl); errMarshal == nil {
-			toolItems = append(toolItems, raw)
-		}
-	}
+	normalized := make([]map[string]any, 0)
 	tools.ForEach(func(_, tool ojson.Result) bool {
 		if decls := tool.Get("function_declarations"); decls.Exists() {
-			var batch []map[string]any
-			appendCodexToolDeclarations(&batch, decls)
-			for _, item := range batch {
-				appendMarshaled(item)
-				hasFunctionDecl = true
-			}
+			appendCodexToolDeclarations(&normalized, decls)
 			return true
 		}
 		if decls := tool.Get("functionDeclarations"); decls.Exists() {
-			var batch []map[string]any
-			appendCodexToolDeclarations(&batch, decls)
-			for _, item := range batch {
-				appendMarshaled(item)
-				hasFunctionDecl = true
-			}
+			appendCodexToolDeclarations(&normalized, decls)
 			return true
 		}
-		if tool.Get("name").Exists() && isInteractionsFunctionTool(tool) {
-			appendMarshaled(codexToolFromDeclaration(tool))
-			hasFunctionDecl = true
-			return true
-		}
-		if _, ok := isCodexPassthroughHostedTool(tool); ok {
-			toolItems = append(toolItems, []byte(strings.TrimSpace(tool.Raw)))
+		if name := tool.Get("name"); name.Exists() {
+			normalized = append(normalized, codexToolFromDeclaration(tool))
 		}
 		return true
 	})
-	if len(toolItems) == 0 {
+	if len(normalized) == 0 {
+		_ = doc.SetRawBytes("tools", []byte(tools.Raw))
 		return
 	}
-	translatorcommon.SetRawArrayItemsDoc(doc, "tools", toolItems)
-	if hasFunctionDecl && !hasToolChoice {
+	raw, errMarshal := json.Marshal(normalized)
+	if errMarshal != nil {
+		_ = doc.SetRawBytes("tools", []byte(tools.Raw))
+		return
+	}
+	_ = doc.SetRawBytes("tools", raw)
+	if !hasToolChoice {
 		_ = doc.Set("tool_choice", "auto")
 	}
 }
@@ -555,8 +427,11 @@ func copyInteractionsCodexTopLevelDoc(doc *ojson.Doc, root ojson.Result) {
 			}
 		}
 	}
-	if serviceTier := translatorcommon.NormalizeCodexServiceTier(root.Get("service_tier")); serviceTier != "" {
+	if serviceTier := normalizeInteractionsCodexServiceTier(root.Get("service_tier")); serviceTier != "" {
 		_ = doc.Set("service_tier", serviceTier)
+	}
+	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
+		_ = doc.SetRawBytes("tool_choice", []byte(toolChoice.Raw))
 	}
 	for _, path := range []string{"parallel_tool_calls", "store", "metadata", "include", "truncation"} {
 		if value := root.Get(path); value.Exists() {
@@ -918,6 +793,17 @@ func interactionsCodexDefaultRole(role, fallback string) string {
 		return fallback
 	}
 	return "user"
+}
+
+func normalizeInteractionsCodexServiceTier(serviceTier ojson.Result) string {
+	if !serviceTier.Exists() || serviceTier.Type != ojson.String {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(serviceTier.String())) {
+	case "priority", "fast":
+		return "priority"
+	}
+	return ""
 }
 
 func codexInputAudioFormatFromMIME(mimeType string) string {

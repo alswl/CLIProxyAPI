@@ -23,7 +23,6 @@ func newAuthManager() *sdkAuth.Manager {
 		sdkAuth.CopilotAuthenticator{},
 		sdkAuth.NewDevinAuthenticator(),
 		sdkAuth.NewMetaAuthenticator(),
-		sdkAuth.NewGoogleUltraAuthenticator(),
 	)
 	return manager
 }
