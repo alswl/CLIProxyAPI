@@ -106,3 +106,14 @@ Use synthetic credentials, an internal mock, no host mounts and no browser JS.
 Do not infer permission to import OAuth credentials, publish images or deploy.
 Record the application revision, compiler, CA and binary hashes, actual checks,
 cleanup and limits. A successful local test does not override tag-age policy.
+
+## Manual image publication
+
+Follow [the GHCR release procedure](../../../docs/manual-image-release.zh-CN.md).
+Keep workflow_dispatch as the only trigger and publishing opt-in. Preserve age
+and content gates before registry login. Package only the verified same-run
+artifacts, pin runtime image digests and Actions SHAs, retain notices, and do
+not include synthetic fixtures or credentials in the production image. Use
+full-commit tags and report the final multi-platform digest and provenance.
+A partially uploaded tag or missing attestation is not a successful release.
+Adding a workflow does not authorize triggering it or deploying its output.

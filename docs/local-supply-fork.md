@@ -93,3 +93,13 @@ nonempty device keys, disabled management/pprof/discovery, and outbound restrict
 A malicious credential-holding process can still misuse permitted upstream traffic.
 Existing brotli/compress and other dependency security findings remain separate
 work before a build can be considered deployment-ready.
+
+## Manual image publication
+
+The manual release workflow now has an opt-in `publish_image` input. After the
+age/content gates, it packages the same-run binaries with a digest-pinned
+Distroless runtime and publishes full-commit amd64/arm64 tags, a multi-platform
+index and build provenance to GHCR. It does not run automatically. See
+[the procedure and unverified parts](manual-image-release.zh-CN.md). The production
+Dockerfile is content-locked; it does not use the inherited mutable Dockerfile
+or the synthetic verification fixtures. No image publication was triggered.

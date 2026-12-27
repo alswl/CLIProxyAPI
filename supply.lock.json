@@ -33,6 +33,10 @@
     "internal/managementasset/static/LICENSE": {
       "sha256": "48fc0d19e5d0918e7e2a7df2deed33b167d9aad1aebb07891a32a8e6f71f80ee",
       "size": 1070
+    },
+    "Dockerfile.release": {
+      "sha256": "2aabe6acb61985ab216a07f8dbd2b8b69bc877ad6a375ede5913b348376d02e1",
+      "size": 408
     }
   },
   "resources": {
@@ -102,6 +106,20 @@
       "repository": "router-for-me/Cli-Proxy-API-Management-Center",
       "tag": "v1.29.9",
       "commit": "98adea3111c90721ad458d7c9b547376e2829b9e"
+    }
+  },
+  "runtime_images": {
+    "distroless-static": {
+      "image": "gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5",
+      "index_digest": "sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5",
+      "platform_manifests": {
+        "linux/amd64": "sha256:89e00a7e78df216bcbf495e7f43135f03ddbd3e98024a4104731872d6c8cf3c6",
+        "linux/arm64": "sha256:1bc76f0b74a48a40fc9856f2d412d6dded9c796c5bd36d7a3f4381f24b5f6bd3"
+      },
+      "source": "https://github.com/GoogleContainerTools/distroless",
+      "registry_manifest": "https://gcr.io/v2/distroless/static-debian13/manifests/sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5",
+      "verification": "Registry index bytes SHA256 independently matched; upstream cosign signature not verified in this session",
+      "checked_at": "2026-12-27"
     }
   }
 }

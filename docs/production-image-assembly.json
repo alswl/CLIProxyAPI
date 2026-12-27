@@ -1,0 +1,24 @@
+{
+  "application_revision": "12d360eb204f5845d350ac41579634c002376247",
+  "release_approved": false,
+  "recipe": "Dockerfile.release (pending manual publishing change)",
+  "go": "go version go1.26.11 darwin/arm64",
+  "images": {
+    "arm64": {
+      "id": "sha256:193f5b6f610483297c618c671924cb4367391514a4025b9e6b0fe8908a3641ce",
+      "architecture": "arm64",
+      "user": "65532:65532",
+      "ca_sha256": "e9c7b63ee2623386e9b0a3ee32f499d01a8ea23dc83b8383ddff9f8e749543b7",
+      "binary_sha256": "a17f53fde6d27cfd7329e729452c0f79c352ccacbb622a8578d6ee7fb9a9f96a",
+      "help_exit_code": 0
+    },
+    "amd64": {
+      "id": "sha256:581c4e7c71ad63b7f00465fa4dd85628112f6801e84c58cdc209ae55729c5eb3",
+      "architecture": "amd64",
+      "user": "65532:65532",
+      "ca_sha256": "e9c7b63ee2623386e9b0a3ee32f499d01a8ea23dc83b8383ddff9f8e749543b7",
+      "binary_sha256": "d45f5cfaa5a4a5f770c1af3b2be1d7a87ba5644c62b1824314617b874c28ed8e"
+    }
+  },
+  "passed": true
+}
