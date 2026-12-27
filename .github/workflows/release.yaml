@@ -8,17 +8,60 @@ on:
         type: boolean
         required: true
         default: false
+      fork_revision:
+        description: 'Positive fork release revision, e.g. 1 for 8.1.7-alswl.1; never reuse a published revision'
+        type: string
+        required: true
+        default: '1'
 
 permissions:
   contents: read
 
 concurrency:
-  group: local-supply-release-${{ github.ref }}
+  group: local-supply-release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  prepare:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      backend: ${{ steps.release.outputs.backend }}
+      panel: ${{ steps.release.outputs.panel }}
+      compiler: ${{ steps.release.outputs.compiler }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate source policy and release tooling before registry access
+        run: |
+          set -euo pipefail
+          python3 tools/check_release_policy.py
+          python3 tools/build_inputs.py --check
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
+      - name: Derive readable release version from locked sources
+        id: release
+        env:
+          FORK_REVISION: ${{ inputs.fork_revision }}
+        run: python3 tools/image_release.py metadata --fork-revision "$FORK_REVISION" --output "$GITHUB_OUTPUT"
+      - name: Refuse an existing release tag before building
+        if: ${{ inputs.publish_image }}
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/image_release.py check-unused --image "ghcr.io/${GITHUB_REPOSITORY,,}" --tag "$RELEASE_VERSION"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     strategy:
       matrix:
         goarch: [amd64, arm64]
@@ -55,10 +98,10 @@ jobs:
           fi
           mkdir -p dist
           go build -mod=readonly -trimpath -buildvcs=false \
-            -ldflags="-s -w -X main.Version=8.1.7-local-supply -X main.Commit=${GITHUB_SHA}" \
+            -ldflags="-s -w -X main.Version=${RELEASE_VERSION} -X main.Commit=${GITHUB_SHA}" \
             -o dist/cli-proxy-api ./cmd/server
           cp LICENSE config.example.yaml dist/
-          tar -C dist -czf "CLIProxyAPI_8.1.7-local-supply_linux_${GOARCH}_no-plugin.tar.gz" cli-proxy-api LICENSE config.example.yaml
+          tar -C dist -czf "CLIProxyAPI_${RELEASE_VERSION}_linux_${GOARCH}_no-plugin.tar.gz" cli-proxy-api LICENSE config.example.yaml
           sha256sum CLIProxyAPI_*.tar.gz > checksums.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -70,8 +113,10 @@ jobs:
 
   publish-image:
     if: ${{ inputs.publish_image }}
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-24.04
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     permissions:
       contents: read
       packages: write
@@ -100,7 +145,7 @@ jobs:
           set -euo pipefail
           (cd release-input && sha256sum -c checksums.txt)
           mkdir image-context
-          tar -xzf "release-input/CLIProxyAPI_8.1.7-local-supply_linux_${GOARCH}_no-plugin.tar.gz" -C image-context
+          tar -xzf "release-input/CLIProxyAPI_${RELEASE_VERSION}_linux_${GOARCH}_no-plugin.tar.gz" -C image-context
           cp Dockerfile.release image-context/Dockerfile
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "name=$image" >> "$GITHUB_OUTPUT"
@@ -126,6 +171,10 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            io.github.alswl.cliproxyapi.backend-version=${{ needs.prepare.outputs.backend }}
+            io.github.alswl.cliproxyapi.panel-version=${{ needs.prepare.outputs.panel }}
+            io.github.alswl.cliproxyapi.go-version=${{ needs.prepare.outputs.compiler }}
       - name: Record architecture digest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
@@ -142,7 +191,7 @@ jobs:
           if-no-files-found: error
 
   publish-index:
-    needs: publish-image
+    needs: [prepare, publish-image]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -150,6 +199,9 @@ jobs:
       attestations: write
       id-token: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: image-digest-*
@@ -183,3 +235,17 @@ jobs:
           subject-name: ${{ steps.index.outputs.name }}
           subject-digest: ${{ steps.index.outputs.digest }}
           push-to-registry: true
+      - name: Publish unused readable tag only after provenance succeeds
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          IMAGE: ${{ steps.index.outputs.name }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/image_release.py check-unused --image "$IMAGE" --tag "$RELEASE_VERSION"
+          docker buildx imagetools create --tag "$IMAGE:$RELEASE_VERSION" "$IMAGE@$DIGEST"
+          actual=$(docker buildx imagetools inspect "$IMAGE:$RELEASE_VERSION" --format '{{.Manifest.Digest}}')
+          [[ "$actual" = "$DIGEST" ]]
+          printf '\nRelease: `%s:%s@%s`\n' "$IMAGE" "$RELEASE_VERSION" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
