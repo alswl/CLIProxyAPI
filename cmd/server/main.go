@@ -367,6 +367,11 @@ func run() (exitStatus int) {
 		objectStoreAllowUnconditionalRaw = value
 	}
 
+	if strings.TrimSpace(homeJWT) != "" || usePostgresStore || useGitStore || useObjectStore {
+		log.Error("remote Home/configuration/token stores are disabled in this local-supply fork")
+		return 1
+	}
+
 	// Check for cloud deploy mode only on first execution
 	// Read env var name in uppercase: DEPLOY
 	deployEnv := os.Getenv("DEPLOY")
@@ -617,6 +622,11 @@ func run() (exitStatus int) {
 		cfg = &config.Config{}
 	}
 
+	if errSupply := cfg.ValidateLocalSupply(); errSupply != nil {
+		log.WithError(errSupply).Error("rejected remote supply configuration")
+		return 1
+	}
+
 	var configFileExists bool
 	if isCloudDeploy {
 		configFileExists = cfg.Port != 0 && (configLoadedFromHome || cfg.SourceHash != "")
@@ -755,7 +765,7 @@ func run() (exitStatus int) {
 			if standalone {
 				// Standalone mode: start an embedded local server and connect TUI client to it.
 				managementasset.StartAutoUpdater(context.Background(), configFilePath)
-				registry.SetLocalModelCatalogs(localModel)
+				registry.SetLocalModelCatalogs(true)
 				hook := tui.NewLogHook(2000)
 				hook.SetFormatter(&logging.LogFormatter{})
 				log.AddHook(hook)
@@ -847,7 +857,7 @@ func run() (exitStatus int) {
 		} else {
 			// Start the main proxy service
 			managementasset.StartAutoUpdater(context.Background(), configFilePath)
-			registry.SetLocalModelCatalogs(localModel)
+			registry.SetLocalModelCatalogs(true)
 			if errStart := cmd.StartServiceWithPluginHost(cfg, configFilePath, password, pluginHost, serverOptions...); errStart != nil {
 				if log.StandardLogger().Out != os.Stderr {
 					_, _ = fmt.Fprintf(os.Stderr, "proxy service error: %v\n", errStart)
@@ -1046,7 +1056,7 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
 	fs.BoolVar(opts.tuiMode, "tui", false, "Start with terminal management UI")
 	fs.BoolVar(opts.standalone, "standalone", false, "In TUI mode, start an embedded local server")
 	fs.StringVar(opts.managementBaseURL, "management-base-url", "", "Base URL of remote management API for TUI client mode (e.g. https://proxy.example.com)")
-	fs.BoolVar(opts.localModel, "local-model", false, "Use embedded model catalogs unless models.catalog, models.codex-catalog, or models.devin-catalog explicitly overrides the source")
+	fs.BoolVar(opts.localModel, "local-model", true, "Compatibility flag: gateway services in this fork always use embedded or explicit local model catalogs")
 }
 
 func argvEnablesBoolFlag(args []string, name string) bool {

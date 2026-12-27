@@ -317,6 +317,9 @@ func (cfg *Config) UnmarshalYAML(node *yaml.Node) error {
 	if errValidate := decoded.Models.Validate(); errValidate != nil {
 		return errValidate
 	}
+	if errSupply := ValidateLocalCatalogs(decoded.Models); errSupply != nil {
+		return errSupply
+	}
 	*cfg = Config(decoded)
 	cfg.ServerID = id
 	cfg.SyncServerResponseCompression()
@@ -1223,6 +1226,9 @@ func ValidateV8Config(data []byte) error {
 	}
 	if errModels := cfg.Models.Validate(); errModels != nil {
 		return errModels
+	}
+	if errSupply := ValidateLocalCatalogs(cfg.Models); errSupply != nil {
+		return errSupply
 	}
 	if errAntigravity := cfg.Antigravity.Validate(); errAntigravity != nil {
 		return errAntigravity

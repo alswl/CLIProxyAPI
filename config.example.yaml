@@ -9,9 +9,9 @@
 # The compatibility notes at the end show old spellings for existing deployments.
 config-version: 8
 
-# Optional model catalog sources: http(s) URLs or absolute local file paths.
-# Each explicit source overrides --local-model; otherwise --local-model uses
-# embedded catalogs, and normal mode uses the official remote sources.
+# Model catalogs in this fork use committed embedded data or absolute local files.
+# Explicit local files override the embedded catalogs; --local-model also uses
+# embedded catalogs. Empty sources always use embedded data in this fork.
 # Failed refreshes retain the last valid catalog; custom sources never fall back
 # to official URLs. Files and URLs are refreshed every 3 hours and on source changes.
 # Home mode never loads the general catalog, even when explicitly configured.
@@ -140,11 +140,11 @@ management:
   secret-key: ""
 
   # Disable the bundled management control panel asset download and HTTP route when true.
-  disable-control-panel: false
+  disable-control-panel: true
 
   # Disable automatic periodic background updates of the management panel from GitHub (default: false).
   # When enabled, the panel is only downloaded on first access if missing, and never auto-updated afterward.
-  # disable-auto-update-panel: false
+  disable-auto-update-panel: true
 
   # Base URL of remote management API when using TUI client mode (cliproxyapi --tui).
   # Defaults to http://127.0.0.1:<port> if not set. Can also be set via --management-base-url.

@@ -13,7 +13,7 @@ func TestModelCatalogConfigRoundTrip(t *testing.T) {
 	for _, migrate := range []bool{false, true} {
 		t.Run(fmt.Sprint(migrate), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
-			sources := ModelCatalogs{Catalog: filepath.Join(t.TempDir(), "models.json"), CodexCatalog: "https://example.com/codex.json", DevinCatalog: "http://localhost/devin.json"}
+			sources := ModelCatalogs{Catalog: filepath.Join(t.TempDir(), "models.json"), CodexCatalog: filepath.Join(t.TempDir(), "codex.json"), DevinCatalog: filepath.Join(t.TempDir(), "devin.json")}
 			data, errMarshal := yaml.Marshal(map[string]any{"config-version": 8, "models": sources})
 			if errMarshal != nil {
 				t.Fatal(errMarshal)
@@ -66,7 +66,7 @@ func TestModelCatalogConfigRoundTrip(t *testing.T) {
 
 func TestModelCatalogConfigValidation(t *testing.T) {
 	for _, field := range []string{"catalog", "codex-catalog", "devin-catalog"} {
-		for _, source := range []string{"relative.json", "./models.json", "~/models.json", "ftp://example.com/models", "file:///tmp/models.json", "https:///models"} {
+		for _, source := range []string{"relative.json", "./models.json", "~/models.json", "ftp://example.com/models", "file:///tmp/models.json", "https:///models", "https://example.com/models.json", "http://localhost/devin.json"} {
 			data := []byte(fmt.Sprintf("models:\n  %s: %q\n", field, source))
 			var cfg Config
 			if errUnmarshal := yaml.Unmarshal(data, &cfg); errUnmarshal == nil {
@@ -77,7 +77,7 @@ func TestModelCatalogConfigValidation(t *testing.T) {
 			}
 		}
 	}
-	for _, raw := range []string{"models: {}", "models: {catalog: ''}", "models: {codex-catalog: 'https://example.com/models.json'}"} {
+	for _, raw := range []string{"models: {}", "models: {catalog: ''}", fmt.Sprintf("models: {codex-catalog: %q}", filepath.Join(t.TempDir(), "codex.json"))} {
 		if errValidate := ValidateV8Config([]byte(raw)); errValidate != nil {
 			t.Fatal(errValidate)
 		}

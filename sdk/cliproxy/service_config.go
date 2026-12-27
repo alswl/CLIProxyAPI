@@ -179,6 +179,10 @@ func (s *Service) commitConfigUpdate(newCfg *config.Config) configCommit {
 		return configCommit{}
 	}
 
+	if errSupply := newCfg.ValidateLocalSupply(); errSupply != nil {
+		log.WithError(errSupply).Warn("rejected remote supply configuration")
+		return configCommit{}
+	}
 	if errValidate := newCfg.Models.Validate(); errValidate != nil {
 		log.WithError(errValidate).Warn("rejected invalid model catalog sources")
 		return configCommit{}
