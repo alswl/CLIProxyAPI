@@ -1902,8 +1902,8 @@ func TestExampleAPIKeySafeModeShowsWarningAndKeepsManagement(t *testing.T) {
 		if rr.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
 		}
-		if !strings.Contains(rr.Body.String(), "management app") {
-			t.Fatalf("management panel body missing: %s", rr.Body.String())
+		if !strings.Contains(rr.Body.String(), "CLI Proxy API Management Center") {
+			t.Fatal("compiled-in management panel body missing")
 		}
 	})
 

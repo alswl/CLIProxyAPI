@@ -5,6 +5,10 @@ Go 1.26+ proxy server providing OpenAI/Gemini/Claude/Codex compatible APIs with 
 ## Repository
 - GitHub: https://github.com/router-for-me/CLIProxyAPI
 
+## Fork supply-chain maintenance
+- For supply audits, static resource updates, upstream baseline adoption, or security backports, use [.agents/skills/maintain-trusted-supply/SKILL.md](.agents/skills/maintain-trusted-supply/SKILL.md).
+- Read `release-policy.json` before proposing a release: project tags must be at least one full calendar month old; security fixes are minimal reviewed cherry-picks onto an aged baseline.
+
 ## Commands
 ```bash
 gofmt -w . # Format (required after Go changes)

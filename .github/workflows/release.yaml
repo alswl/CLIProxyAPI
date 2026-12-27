@@ -2,9 +2,19 @@ name: local-supply-release
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_image:
+        description: 'Also publish amd64/arm64 images to GHCR after all release gates pass'
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: local-supply-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -16,10 +26,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.26.12'
-          cache: false
+      - name: Enforce aged project tags and reviewed security backports
+        run: python3 tools/check_release_policy.py
+      - name: Verify supply lock and stage the pinned Go toolchain
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
+          python3 tools/build_inputs.py --check
+          python3 tools/build_inputs.py --toolchain go-linux-amd64 --output-dir "$RUNNER_TEMP/locked-supply"
+          mkdir -p "$RUNNER_TEMP/locked-go"
+          tar -xzf "$RUNNER_TEMP/locked-supply/go1.26.12.linux-amd64.tar.gz" -C "$RUNNER_TEMP/locked-go"
+          echo "$RUNNER_TEMP/locked-go/go/bin" >> "$GITHUB_PATH"
+          echo "GOROOT=$RUNNER_TEMP/locked-go/go" >> "$GITHUB_ENV"
       - name: Build from committed inputs
         env:
           CGO_ENABLED: '0'
@@ -30,6 +48,7 @@ jobs:
           set -euo pipefail
           go mod download
           go mod verify
+          python3 tools/build_inputs.py --check
           mkdir -p dist
           go build -mod=readonly -trimpath -buildvcs=false \
             -ldflags="-s -w -X main.Version=8.1.38-local-supply -X main.Commit=${GITHUB_SHA}" \
@@ -44,3 +63,119 @@ jobs:
             CLIProxyAPI_*.tar.gz
             checksums.txt
           if-no-files-found: error
+
+  publish-image:
+    if: ${{ inputs.publish_image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify source gates again before publishing
+        run: |
+          set -euo pipefail
+          python3 tools/check_release_policy.py
+          python3 tools/build_inputs.py --check
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: local-supply-linux-${{ matrix.goarch }}
+          path: release-input
+      - name: Prepare minimal image context
+        id: image
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          (cd release-input && sha256sum -c checksums.txt)
+          mkdir image-context
+          tar -xzf "release-input/CLIProxyAPI_8.1.38-local-supply_linux_${GOARCH}_no-plugin.tar.gz" -C image-context
+          cp Dockerfile.release image-context/Dockerfile
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "tag=$image:sha-${GITHUB_SHA}-${GOARCH}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package verified binary without executing it
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          builder: default
+          context: image-context
+          platforms: linux/${{ matrix.goarch }}
+          network: none
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.image.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+      - name: Record architecture digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir digests
+          printf '%s\n' "$DIGEST" > "digests/${GOARCH}.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-digest-${{ matrix.goarch }}
+          path: digests/*.txt
+          if-no-files-found: error
+
+  publish-index:
+    needs: publish-image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: image-digest-*
+          merge-multiple: true
+          path: digests
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish multi-platform index from exact digests
+        id: index
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          amd64=$(cat digests/amd64.txt)
+          arm64=$(cat digests/arm64.txt)
+          [[ "$amd64" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$arm64" =~ ^sha256:[0-9a-f]{64}$ ]]
+          tag="$image:sha-${GITHUB_SHA}"
+          docker buildx imagetools create --tag "$tag" "$image@$amd64" "$image@$arm64"
+          digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "### Published image" >> "$GITHUB_STEP_SUMMARY"
+          printf '\n`%s@%s`\n\nTag: `%s`\n' "$image" "$digest" "$tag" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest the published index to this workflow and commit
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-name: ${{ steps.index.outputs.name }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true

@@ -1,0 +1,11 @@
+FROM scratch
+
+COPY cli-proxy-api /cli-proxy-api
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY fixtures /fixtures
+
+USER 65532:65532
+WORKDIR /state
+EXPOSE 8317
+LABEL org.opencontainers.image.description="Local verification only; not an age-policy-approved release"
+ENTRYPOINT ["/cli-proxy-api"]

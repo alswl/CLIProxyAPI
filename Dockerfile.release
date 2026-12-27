@@ -1,0 +1,9 @@
+# Runtime base contains public CA roots and license notices; no shell or installer.
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+COPY cli-proxy-api /cli-proxy-api
+COPY LICENSE config.example.yaml /usr/share/cliproxyapi/
+USER 65532:65532
+WORKDIR /state
+EXPOSE 8317
+ENTRYPOINT ["/cli-proxy-api"]
+CMD ["--config", "/config/config.yaml"]
