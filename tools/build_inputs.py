@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch explicitly selected, hash-locked assets; never execute downloaded content."""
+"""Verify committed static resources and fetch explicitly selected build toolchains."""
 import argparse
 import hashlib
 import json
@@ -50,7 +50,7 @@ def load_lock():
     data = json.loads(LOCK.read_text())
     if data.get("schema_version") != 1:
         raise ValueError("unsupported supply lock schema")
-    for entry in data["assets"].values():
+    for entry in data["build_assets"].values():
         validate_entry(entry)
     return data
 
@@ -66,15 +66,13 @@ def matches(path, entry):
 
 
 def check_committed(data, root=ROOT):
+    for resource in data.get("resources", {}).values():
+        if resource["path"] not in data["committed_files"]:
+            raise ValueError("static resource is missing its committed content lock")
     for filename, expected in data["committed_files"].items():
         path = (root / filename).resolve()
         if not path.is_relative_to(root.resolve()) or not matches(path, expected):
             raise ValueError("committed input differs from supply lock: " + filename)
-    for entry in data["assets"].values():
-        if "embedded_file" in entry:
-            embedded = (root / entry["embedded_file"]).resolve()
-            if not embedded.is_relative_to(root.resolve()) or not matches(embedded, entry):
-                raise ValueError("embedded catalog differs from locked download")
 
 
 def fetch(entry, output_dir, open_url=None):
@@ -128,22 +126,22 @@ def fetch(entry, output_dir, open_url=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="check committed inputs without network access")
-    parser.add_argument("--asset", action="append", default=[], help="exact asset ID from supply.lock.json")
+    parser.add_argument("--toolchain", action="append", default=[], help="exact build toolchain ID from supply.lock.json")
     parser.add_argument("--output-dir", type=Path, help="operator-selected staging directory")
     args = parser.parse_args()
     data = load_lock()
-    if not args.check and not args.asset:
-        parser.error("select --check and/or explicit --asset IDs; nothing is downloaded by default")
-    if args.asset and args.output_dir is None:
+    if not args.check and not args.toolchain:
+        parser.error("select --check and/or explicit --toolchain IDs; nothing is downloaded by default")
+    if args.toolchain and args.output_dir is None:
         parser.error("downloads require --output-dir")
     # Validate all requested IDs before performing any downloads.
-    if any(name not in data["assets"] for name in args.asset):
-        parser.error("unknown locked asset ID")
+    if any(name not in data["build_assets"] for name in args.toolchain):
+        parser.error("unknown locked build toolchain ID")
     check_committed(data)
     if args.check:
         print("Committed supply inputs match the lock")
-    for name in args.asset:
-        print(fetch(data["assets"][name], args.output_dir))
+    for name in args.toolchain:
+        print(fetch(data["build_assets"][name], args.output_dir))
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import locked_supply as supply
+import build_inputs as supply
 
 
 class Response(io.BytesIO):
@@ -71,9 +71,15 @@ class LockedSupplyTests(unittest.TestCase):
     def test_committed_input_drift_is_rejected(self):
         filename = "go.sum"
         (self.root / filename).write_bytes(self.payload)
-        data = {"assets": {}, "committed_files": {filename: self.entry}}
+        data = {"build_assets": {}, "committed_files": {filename: self.entry}}
         supply.check_committed(data, self.root)
         (self.root / filename).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            supply.check_committed(data, self.root)
+
+    def test_static_resource_requires_a_committed_content_lock(self):
+        data = {"resources": {"panel": {"path": "static/management.html"}},
+                "committed_files": {}, "build_assets": {}}
         with self.assertRaises(ValueError):
             supply.check_committed(data, self.root)
 

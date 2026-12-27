@@ -311,6 +311,10 @@ func (cfg *Config) UnmarshalYAML(node *yaml.Node) error {
 		return errID
 	}
 	decoded := legacyConfig(*cfg)
+	// Bundled browser code is opt-in, including for configurations that omit
+	// the management section entirely. Explicit YAML false still enables it.
+	decoded.RemoteManagement.DisableControlPanel = true
+	decoded.RemoteManagement.DisableAutoUpdatePanel = true
 	if err = root.Decode(&decoded); err != nil {
 		return err
 	}

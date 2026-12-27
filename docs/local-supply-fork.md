@@ -1,69 +1,74 @@
-# Local-supply fork
+# Static-supply fork
 
 This branch starts at upstream stable tag v8.1.38, commit
 41c5a700726273757b3b754fea054f6ebc31e68d. It does not track main.
 
-The gateway uses committed embedded model catalogs by default. Explicit absolute
-local files remain supported. The executable rejects remote catalog URLs,
-Home provisioning, dynamic plugins, and remote configuration/token-store startup
-modes. Service reloads reject those supply settings before activating them.
-Low-level SDK transport helpers and explicit upstream maintenance utilities are
-retained; they are not an outbound sandbox for arbitrary embedding applications.
+## Business resources are part of the source tree
 
-Management HTML is never downloaded or updated. Missing local assets remain
-missing; an operator may provision a reviewed local file and deliberately enable
-its route. Management version lookup and remote plugin-store routes return 410
-after authentication in both v8 and legacy route layouts. The retired v0 layout
-is touched only to apply the same supply boundary, without adding features.
+The three model catalogs are committed under `internal/registry/models/` and
+already compiled with go:embed. Gateway services use those embedded catalogs by
+default. Explicit absolute local catalog files remain supported; URL configuration
+is rejected on load, management writes, startup, and service reload.
 
-Service startup no longer starts Grok npm or Antigravity manifest refresh jobs.
-Provider client versions use their compiled-in fallback values. OAuth SSH tunnel
-instructions use an explicit server-address placeholder without public-IP probes.
-Normal upstream API traffic and OAuth token exchange/refresh are preserved.
+The management panel is committed as
+`internal/managementasset/static/management.html` and compiled with go:embed.
+When deliberately enabled, its route serves this compiled-in resource directly:
+no download, missing-file bootstrap, writable asset directory, or filesystem
+override is consulted. The existing MANAGEMENT_STATIC_PATH setting no longer
+replaces the served panel. The panel remains disabled in config.example.yaml.
 
-The former model-refresh script validates the committed Codex catalog only.
-`supply.lock.json` records exact content sizes and SHA256 values for the three
-catalogs at the stable source commit, Go 1.26.12 Linux toolchains, and an optional
-management HTML release. The checked-in catalogs, go.mod, and go.sum must match
-the lock. Changing those inputs requires an explicit lock update and review.
+The fixed panel is from Management Center v1.29.9, source commit
+98adea3111c90721ad458d7c9b547376e2829b9e. Its upstream SHA256 is
+63930daf9177d0796772922d5192db6db75cada7b6415b529a4a21c0fb5e675a.
+The upstream MIT license is preserved in static/LICENSE and appended to the HTML
+as a comment so binary distributions retain the notice. JavaScript is otherwise
+unchanged and has not been audited. Vendoring makes it reviewable and stable;
+it does not prove safety or that browser-side networking is absent.
+
+`supply.lock.json` records resource provenance and exact size/SHA256 for all
+committed resources, the panel license, go.mod, and go.sum. Updates require a
+reviewed source change, not a runtime latest-release check. There is no business
+resource download command in this fork.
+
+## Build inputs are separate
+
+The Go compiler is not vendored into Git. Go 1.26.12 Linux archives remain fixed
+by exact SHA256, size, version, and HTTPS download hosts under build_assets.
+Go modules remain pinned through go.mod/go.sum; this is not an offline vendor
+module tree or a complete dependency security remediation.
 
 Verify committed inputs without network access:
 
 ```sh
-python3 tools/locked_supply.py --check
+python3 tools/build_inputs.py --check
 ```
 
-Stage only a named locked asset in an operator-selected directory:
+Only build toolchains can be staged explicitly:
 
 ```sh
-python3 tools/locked_supply.py --asset catalog-models --output-dir /tmp/cliproxy-locked
-python3 tools/locked_supply.py --asset management-panel --output-dir /tmp/cliproxy-locked
+python3 tools/build_inputs.py --toolchain go-linux-amd64 --output-dir /tmp/cliproxy-build-inputs
 ```
 
-The downloader requires exact size and hash matches, permits HTTPS redirects only
-to the asset's locked hosts, and atomically publishes verified files. A failed
-download leaves an existing local file unchanged; there is no fallback source or
-latest-release query. No asset is fetched without an explicit asset ID. Downloads
-are not extracted, executed, copied into runtime paths, or enabled by this tool.
-The panel is pinned to v1.29.9 but its JavaScript has not been audited; this PR does
-not enable or serve it. Inspect it before deliberately provisioning a local panel.
+The tool rejects mismatches, truncation, oversize data, unsafe destination paths,
+and redirects outside the fixed HTTPS hosts. It never executes or extracts the
+archive. The manual Linux release workflow checks the lock, explicitly extracts
+the verified compiler archive, and verifies the lock again after module download.
+Actions references are fixed commits. No automatic DockerHub, upstream PR/issue
+automation, model refresh, or panel provisioning is performed.
 
-The manual release workflow builds portable Linux binaries with CGO disabled,
-Go 1.26.12 downloaded through the committed hash lock, full-SHA GitHub Actions
-references, and no model-repository fetch. It checks locked inputs both before
-and after module acquisition. It explicitly extracts and uses the verified Go
-archive; the general staging tool never installs downloaded content.
-Automatic DockerHub publication and inherited upstream PR/issue automation are
-removed. Only the manually invoked, pinned release workflow remains.
-Go modules/toolchains and hosted runners still require trust; checksums do not
-prove source safety or binary provenance. Ordinary go build commands do not run
-go:generate. Do not run dependency generators during release preparation.
+## Runtime boundary
 
-Use a dedicated account, pre-create the auth directory with mode 0700, use umask
-0077, bind to loopback, configure nonempty device keys, disable management/pprof/
-discovery, and restrict outbound traffic independently. A malicious credential-
-holding process can still read OAuth tokens and misuse permitted upstream traffic.
+Service startup does not launch Grok npm or Antigravity manifest version jobs.
+Client versions use compiled-in fallbacks. OAuth tunnel instructions do not probe
+public-IP services. Home/configuration/token-store remote startup modes and dynamic
+plugins are rejected. Management version lookup and plugin-store routes return
+410 after authentication in both route layouts. Normal upstream requests and OAuth
+token exchange/refresh remain supported.
 
-This change removes identified dynamic supply paths; it does not fix all security
-records in v8.1.38 dependencies. In particular brotli/compress and toolchain
-findings must be resolved before treating a build as deployment-ready.
+Low-level SDK transport helpers and explicit upstream maintenance utilities are
+retained; this is not a network sandbox for arbitrary embedding applications.
+Use a dedicated user, a pre-created 0700 auth directory, umask 0077, loopback binding,
+nonempty device keys, disabled management/pprof/discovery, and outbound restrictions.
+A malicious credential-holding process can still misuse permitted upstream traffic.
+Existing brotli/compress and other dependency security findings remain separate
+work before a build can be considered deployment-ready.
