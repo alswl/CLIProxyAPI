@@ -4,14 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/signature"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
@@ -157,15 +155,6 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURL(c
 }
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx context.Context, provider string, doc *ojson.Doc, isCompat bool, targetModel string, baseURL string) bool {
-	_, changed := sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDoc(ctx, provider, doc, isCompat, targetModel, baseURL)
-	return changed
-}
-
-func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDoc(ctx context.Context, provider string, doc *ojson.Doc, isCompat bool, targetModel string, baseURL string) ([]ojson.Result, bool) {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDocWithItems(ctx, provider, doc, nil, isCompat, targetModel, baseURL)
-}
-
-func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDocWithItems(ctx context.Context, provider string, doc *ojson.Doc, inputItems []ojson.Result, isCompat bool, targetModel string, baseURL string) ([]ojson.Result, bool) {
 	targetProvider := signature.SignatureProviderFromModelName(targetModel)
 	metaPolicy := metaSignatureForeign
 	if targetProvider == signature.SignatureProviderMeta {
@@ -175,7 +164,7 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLIt
 			metaPolicy = metaSignatureAllowRouted
 		}
 	}
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx, provider, doc, inputItems, isCompat, isCompat, metaPolicy, targetProvider, isOpenRouterUpstreamURL(baseURL))
+	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, isCompat, isCompat, metaPolicy, targetProvider, isOpenRouterUpstreamURL(baseURL))
 }
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentKeepForeign(ctx context.Context, provider string, body []byte) []byte {
@@ -265,24 +254,12 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptions(ctx context.Con
 }
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx context.Context, provider string, doc *ojson.Doc, isCompat bool, keepForeign bool, metaPolicy metaSignaturePolicy, targetProvider signature.SignatureProvider, allowRouterSuffix bool) bool {
-	_, changed := sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDoc(ctx, provider, doc, isCompat, keepForeign, metaPolicy, targetProvider, allowRouterSuffix)
-	return changed
-}
-
-func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDoc(ctx context.Context, provider string, doc *ojson.Doc, isCompat bool, keepForeign bool, metaPolicy metaSignaturePolicy, targetProvider signature.SignatureProvider, allowRouterSuffix bool) ([]ojson.Result, bool) {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx, provider, doc, nil, isCompat, keepForeign, metaPolicy, targetProvider, allowRouterSuffix)
-}
-
-func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx context.Context, provider string, doc *ojson.Doc, items []ojson.Result, isCompat bool, keepForeign bool, metaPolicy metaSignaturePolicy, targetProvider signature.SignatureProvider, allowRouterSuffix bool) ([]ojson.Result, bool) {
 	if doc == nil || doc.Len() == 0 {
-		return nil, false
+		return false
 	}
-	if items == nil {
-		inputResult := doc.Get("input")
-		if !inputResult.Exists() || !inputResult.IsArray() {
-			return nil, false
-		}
-		items = inputResult.Array()
+	inputResult := doc.Get("input")
+	if !inputResult.Exists() || !inputResult.IsArray() {
+		return false
 	}
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
@@ -296,19 +273,41 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItem
 	// Strip those orphan ids unless the request explicitly opts into store=true.
 	stripOrphanReasoningIDs := !doc.Get("store").Bool()
 
-	docChanged := false
-	commitItem := func(index int, itemDoc *ojson.Doc) {
-		updatedItem := itemDoc.Bytes()
-		if errSet := doc.SetRawBytes("input."+strconv.Itoa(index), updatedItem); errSet != nil {
-			helps.LogWithRequestID(ctx).Debugf("%s: failed to update reasoning item at input[%d]: %v", provider, index, errSet)
+	items := inputResult.Array()
+
+	// rebuilt accumulates the edited "input" array as JSON array bytes. It
+	// stays nil while no item needs editing so the common case (nothing to
+	// sanitize) does no allocation or rebuilding. Edits are applied directly
+	// to each item's own Doc rather than re-parsing the whole body,
+	// keeping the cost proportional to the item being edited.
+	var rebuilt []byte
+	itemsWritten := 0
+	keep := func(raw string) {
+		if rebuilt == nil {
 			return
 		}
-		items[index] = util.ParseGJSONBytesNoCopy(updatedItem)
-		docChanged = true
+		if itemsWritten > 0 {
+			rebuilt = append(rebuilt, ',')
+		}
+		rebuilt = append(rebuilt, raw...)
+		itemsWritten++
+	}
+	startRebuild := func(index int) {
+		if rebuilt != nil {
+			return
+		}
+		// First item that needs editing: start the buffer and backfill
+		// it with the raw JSON of every preceding item.
+		rebuilt = make([]byte, 0, len(inputResult.Raw))
+		rebuilt = append(rebuilt, '[')
+		for i := range index {
+			keep(items[i].Raw)
+		}
 	}
 
 	for index, item := range items {
 		if strings.TrimSpace(item.Get("type").String()) != "reasoning" {
+			keep(item.Raw)
 			continue
 		}
 
@@ -321,7 +320,7 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItem
 		var itemDoc *ojson.Doc
 		ensureItemDoc := func() *ojson.Doc {
 			if itemDoc == nil {
-				itemDoc = ojson.NewDocString(item.Raw)
+				itemDoc = ojson.NewDoc([]byte(item.Raw))
 			}
 			return itemDoc
 		}
@@ -359,9 +358,11 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItem
 				}
 			}
 			if !changed || itemDoc == nil {
+				keep(item.Raw)
 				continue
 			}
-			commitItem(index, itemDoc)
+			startRebuild(index)
+			keep(itemDoc.String())
 			continue
 		}
 
@@ -437,18 +438,22 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItem
 				}
 			}
 			if !changed || itemDoc == nil {
+				keep(item.Raw)
 				continue
 			}
-			commitItem(index, itemDoc)
+			startRebuild(index)
+			keep(itemDoc.String())
 			continue
 		}
 
 		if errDel := ensureItemDoc().Delete("encrypted_content"); errDel != nil {
 			helps.LogWithRequestID(ctx).Debugf("%s: failed to drop invalid reasoning encrypted_content at input[%d]: %v", provider, index, errDel)
 			if !changed || itemDoc == nil {
+				keep(item.Raw)
 				continue
 			}
-			commitItem(index, itemDoc)
+			startRebuild(index)
+			keep(itemDoc.String())
 			continue
 		}
 		changed = true
@@ -458,10 +463,20 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItem
 			}
 		}
 
-		commitItem(index, itemDoc)
+		startRebuild(index)
+		keep(itemDoc.String())
 
 		helps.LogWithRequestID(ctx).Debugf("%s: dropped invalid reasoning encrypted_content at input[%d] item_id=%q reason=%s", provider, index, itemID, reason)
 	}
 
-	return items, docChanged
+	if rebuilt == nil {
+		return false
+	}
+	rebuilt = append(rebuilt, ']')
+
+	if errSet := doc.SetRawBytes("input", rebuilt); errSet != nil {
+		helps.LogWithRequestID(ctx).Debugf("%s: failed to rebuild input array while sanitizing reasoning encrypted_content: %v", provider, errSet)
+		return false
+	}
+	return true
 }

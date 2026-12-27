@@ -13,7 +13,7 @@ func TestEmbeddedPanelContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "9e82cdc030ddb51ddff50db1a94bc119cff780f840ba72cc9b5cd556305d4113"
+	const want = "132670f94a2652e0d7b138a6421f79d00fcf2e0e253feb86ac3a1a968205d5f9"
 	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != want {
 		t.Fatalf("embedded panel hash = %s, want %s", got, want)
 	}

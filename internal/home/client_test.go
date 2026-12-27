@@ -257,47 +257,6 @@ func TestAuthDispatchRequestIncludesNodeKind(t *testing.T) {
 	}
 }
 
-func TestAuthDispatchRequestIncludesSessionAliases(t *testing.T) {
-	ctx := WithSessionAliases(context.Background(), []string{" session:casc-C ", "session:sess-S", "session:casc-C", "agy:casc-C", ""})
-	if got := SessionAliasesFromContext(ctx); !reflect.DeepEqual(got, []string{" session:casc-C ", "session:sess-S", "session:casc-C", "agy:casc-C", ""}) {
-		t.Fatalf("SessionAliasesFromContext() = %#v", got)
-	}
-
-	req := newAuthDispatchRequest("gemini-pro-orchestrator", "session:sess-S", "", nil, 1, "", nil, "")
-	req.SessionAliases = normalizeDispatchSessionAliases(SessionAliasesFromContext(ctx), req.SessionID, req.ParentSessionID)
-	wantAliases := []string{"session:casc-C", "agy:casc-C"}
-	if !reflect.DeepEqual(req.SessionAliases, wantAliases) {
-		t.Fatalf("SessionAliases = %#v, want %#v", req.SessionAliases, wantAliases)
-	}
-
-	raw, errMarshal := json.Marshal(&req)
-	if errMarshal != nil {
-		t.Fatalf("marshal auth dispatch request: %v", errMarshal)
-	}
-	var payload map[string]any
-	if errUnmarshal := json.Unmarshal(raw, &payload); errUnmarshal != nil {
-		t.Fatalf("unmarshal auth dispatch request: %v", errUnmarshal)
-	}
-	gotRaw, ok := payload["session_aliases"].([]any)
-	if !ok || len(gotRaw) != 2 || gotRaw[0] != "session:casc-C" || gotRaw[1] != "agy:casc-C" {
-		t.Fatalf("payload session_aliases = %#v, want %#v", payload["session_aliases"], wantAliases)
-	}
-
-	// Backward compatibility: requests without aliases must omit session_aliases.
-	plainReq := newAuthDispatchRequest("gemini-pro-orchestrator", "session:sess-S", "", nil, 1, "", nil, "")
-	plainRaw, errPlain := json.Marshal(&plainReq)
-	if errPlain != nil {
-		t.Fatalf("marshal plain auth dispatch request: %v", errPlain)
-	}
-	var plainPayload map[string]any
-	if errUnmarshal := json.Unmarshal(plainRaw, &plainPayload); errUnmarshal != nil {
-		t.Fatalf("unmarshal plain auth dispatch request: %v", errUnmarshal)
-	}
-	if _, exists := plainPayload["session_aliases"]; exists {
-		t.Fatalf("plain payload unexpectedly included session_aliases: %#v", plainPayload["session_aliases"])
-	}
-}
-
 func TestRedisOptionsHomeTLSDisabled(t *testing.T) {
 	client := New(config.HomeConfig{
 		Enabled: true,
@@ -551,7 +510,7 @@ func TestNewLifetimePreservesClusterFailoverState(t *testing.T) {
 }
 
 func TestEnsureClientsWaitsForPreviousTargetClose(t *testing.T) {
-	client := New(config.HomeConfig{Enabled: true, Host: "127.0.0.1", Port: 8327})
+	client := New(config.HomeConfig{Enabled: true, Host: "next.example.com", Port: 8327})
 	closing := make(chan struct{})
 	client.closing = closing
 	done := make(chan error, 1)
@@ -1611,16 +1570,15 @@ func readRedisCommand(reader *bufio.Reader) ([]string, error) {
 }
 
 func TestModelsRequestSerializationCarriesCredentials(t *testing.T) {
-	client, _ := newRedisCommandTestClient(t, func(args []string) string {
-		if len(args) == 2 && strings.EqualFold(args[0], "GET") {
-			return fmt.Sprintf("$%d\r\n%s\r\n", len(args[1]), args[1])
-		}
-		return "-ERR unexpected command\r\n"
-	})
-	raw, err := client.GetModels(t.Context(), http.Header{"Authorization": {"Bearer test-key"}},
-		url.Values{"key": {"gemini-key"}, "client_version": {"pi", "cpa"}})
+	req := modelsRequest{
+		Type:    "models",
+		Headers: headersToLowerMap(http.Header{"Authorization": {"Bearer test-key"}}),
+		Query:   queryToLowerMap(url.Values{"key": {"gemini-key"}}),
+	}
+
+	raw, err := json.Marshal(&req)
 	if err != nil {
-		t.Fatalf("get models: %v", err)
+		t.Fatalf("marshal models request: %v", err)
 	}
 
 	var payload map[string]any
@@ -1643,9 +1601,6 @@ func TestModelsRequestSerializationCarriesCredentials(t *testing.T) {
 	}
 	if query["key"] != "gemini-key" {
 		t.Fatalf("query.key = %v, want gemini-key", query["key"])
-	}
-	if query["client_version"] != "pi" {
-		t.Fatalf("query.client_version = %v, want pi", query["client_version"])
 	}
 }
 
@@ -2400,14 +2355,10 @@ func TestRunConfigSubscriberLifetimeRebuildsFreshCommandPoolBeforeReady(t *testi
 			return "+OK\r\n"
 		}
 	})
-	// Test the probe/ready ordering without racing a short heartbeat expiry.
-	client.testOperationTimeout = homeRedisOperationTimeout
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	var bootstrap *redis.Client
 	var freshCommandClient *redis.Client
-	var probedBeforeReady bool
-	errRun := client.RunConfigSubscriberLifetime(ctx, func([]byte) error {
+	ready := make(chan struct{}, 1)
+	errRun := client.RunConfigSubscriberLifetime(context.Background(), func([]byte) error {
 		client.mu.Lock()
 		bootstrap = client.cmd
 		client.mu.Unlock()
@@ -2416,16 +2367,20 @@ func TestRunConfigSubscriberLifetimeRebuildsFreshCommandPoolBeforeReady(t *testi
 		client.mu.Lock()
 		freshCommandClient = client.cmd
 		client.mu.Unlock()
-		probedBeforeReady = findRedisCommand(commands.All(), "PING") != nil
-		cancel()
+		ready <- struct{}{}
 	})
-	if !errors.Is(errRun, context.Canceled) {
-		t.Fatalf("subscriber did not stop on readiness: %v", errRun)
+	if errRun == nil {
+		t.Fatal("RunConfigSubscriberLifetime() error = nil after heartbeat loss")
+	}
+	select {
+	case <-ready:
+	default:
+		t.Fatalf("RunConfigSubscriberLifetime() did not invoke onReady: %v", errRun)
 	}
 	if bootstrap == nil || freshCommandClient == nil || freshCommandClient == bootstrap {
 		t.Fatalf("command pools bootstrap=%p fresh=%p, want distinct non-nil pools", bootstrap, freshCommandClient)
 	}
-	if !probedBeforeReady {
+	if got := findRedisCommand(commands.All(), "PING"); got == nil {
 		t.Fatalf("commands = %#v, want fresh command PING before onReady", commands.All())
 	}
 }

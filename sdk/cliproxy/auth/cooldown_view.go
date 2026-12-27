@@ -144,8 +144,7 @@ func cooldownErrorReason(err *Error) string {
 	case isTransientRateLimitResultError(err):
 		return "transient_rate_limit"
 	}
-	status := statusCodeFromResult(err)
-	switch status {
+	switch statusCodeFromResult(err) {
 	case 401:
 		return "unauthorized"
 	case 402, 403:
@@ -154,8 +153,7 @@ func cooldownErrorReason(err *Error) string {
 		return "not_found"
 	case 429:
 		return "quota"
-	}
-	if isTransientCooldownStatus(status) {
+	case 408, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526:
 		return "transient_error"
 	}
 	if err != nil {

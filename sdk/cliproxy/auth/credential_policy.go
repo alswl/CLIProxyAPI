@@ -7,29 +7,16 @@ const (
 	CredentialPolicyCodexAlphaSearchV1 = "codex_alpha_search_v1"
 )
 
-// NormalizeCredentialPolicy accepts an omitted policy and preserves an unknown
-// name so it cannot inadvertently become an unrestricted selection.
-func NormalizeCredentialPolicy(policy string) (string, bool) {
-	policy = strings.TrimSpace(policy)
-	switch strings.ToLower(policy) {
+func normalizeCredentialPolicy(policy string) string {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
 	case CredentialPolicyCodexAlphaSearchV1:
-		return CredentialPolicyCodexAlphaSearchV1, true
-	case "":
-		return "", true
+		return CredentialPolicyCodexAlphaSearchV1
 	default:
-		return policy, false
+		return ""
 	}
 }
 
-// CredentialPolicyAllows applies a dispatch policy to a credential.
-func CredentialPolicyAllows(policy string, auth *Auth) bool {
-	policy, valid := NormalizeCredentialPolicy(policy)
-	if !valid {
-		return false
-	}
-	if policy == "" {
-		return true
-	}
+func credentialPolicyAllows(policy string, auth *Auth) bool {
 	if auth == nil {
 		return false
 	}

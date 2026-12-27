@@ -407,9 +407,10 @@ access:
 		for _, endpoint := range []struct {
 			method string
 			path   string
+			want   int
 		}{
-			{http.MethodPost, "/v8/management/plugins/store/demo/install"},
-			{http.MethodPut, "/v8/management/config"},
+			{http.MethodPost, "/v8/management/plugins/store/demo/install", http.StatusGone},
+			{http.MethodPut, "/v8/management/config", http.StatusRequestEntityTooLarge},
 		} {
 			reqMgmt := httptest.NewRequest(endpoint.method, endpoint.path, io.NopCloser(strings.NewReader(`{"version":"`+strings.Repeat("v", 128)+`"}`)))
 			reqMgmt.ContentLength = -1
@@ -417,8 +418,8 @@ access:
 			reqMgmt.Header.Set("Content-Type", "application/json")
 			rrMgmt := httptest.NewRecorder()
 			srvMgmt.engine.ServeHTTP(rrMgmt, reqMgmt)
-			if rrMgmt.Code != http.StatusRequestEntityTooLarge {
-				t.Fatalf("%s %s status = %d, want %d; body=%s", endpoint.method, endpoint.path, rrMgmt.Code, http.StatusRequestEntityTooLarge, rrMgmt.Body.String())
+			if rrMgmt.Code != endpoint.want {
+				t.Fatalf("%s %s status = %d, want %d; body=%s", endpoint.method, endpoint.path, rrMgmt.Code, endpoint.want, rrMgmt.Body.String())
 			}
 		}
 	})

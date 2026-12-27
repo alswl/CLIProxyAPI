@@ -92,7 +92,7 @@ func buildInteractionsExecutionRequest(target interactionsRequestTarget, modelNa
 
 // Interactions handles POST /v1beta/interactions.
 func (h *GeminiAPIHandler) Interactions(c *gin.Context) {
-	rawJSON, errRead := handlers.ReadRawRequestBody(c)
+	rawJSON, errRead := c.GetRawData()
 	if errRead != nil {
 		c.JSON(clienterror.HTTPStatusFromErrorOr(errRead, http.StatusBadRequest), handlers.ErrorResponse{Error: handlers.ErrorDetail{Message: errRead.Error(), Type: "invalid_request_error"}})
 		return
@@ -171,13 +171,8 @@ func (h *GeminiAPIHandler) handleInteractionsStream(c *gin.Context, cliCtx conte
 		for waiting := true; waiting; {
 			select {
 			case <-c.Request.Context().Done():
-				reqErr := c.Request.Context().Err()
-				cliCancel(reqErr)
+				cliCancel(c.Request.Context().Err())
 				<-resultChan
-				if !committed {
-					h.WriteErrorResponse(c, handlers.ExecutionErrorMessage(reqErr))
-					cliCancel(reqErr)
-				}
 				return
 			case res := <-resultChan:
 				stream, errMsg = res.stream, res.errMsg
@@ -192,10 +187,6 @@ func (h *GeminiAPIHandler) handleInteractionsStream(c *gin.Context, cliCtx conte
 	stopKeepAlive()
 	if errMsg != nil {
 		if committed {
-			if c.Request != nil && c.Request.Context().Err() != nil {
-				cliCancel(c.Request.Context().Err())
-				return
-			}
 			pendingErrors := make(chan *interfaces.ErrorMessage, 1)
 			pendingErrors <- errMsg
 			close(pendingErrors)
@@ -286,7 +277,6 @@ func (h *GeminiAPIHandler) forwardInteractionsStream(c *gin.Context, flusher htt
 			if errMsg.StatusCode > 0 {
 				status = errMsg.StatusCode
 			}
-			status, _ = h.ResolveCooldownStatusCode(status, errMsg.Error)
 			errText := http.StatusText(status)
 			if errMsg.Error != nil && errMsg.Error.Error() != "" {
 				errText = errMsg.Error.Error()

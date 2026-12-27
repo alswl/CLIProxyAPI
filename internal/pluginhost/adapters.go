@@ -145,7 +145,6 @@ func pluginModelInfoToRegistryModelInfo(model pluginapi.ModelInfo) *registry.Mod
 		SupportedInputModalities:   cloneStringSlice(model.SupportedInputModalities),
 		SupportedOutputModalities:  cloneStringSlice(model.SupportedOutputModalities),
 		Thinking:                   pluginThinkingSupportToRegistryThinkingSupport(model.Thinking),
-		SupportsDecisions:          model.SupportsDecisions,
 		UserDefined:                model.UserDefined,
 	}
 }
@@ -187,7 +186,6 @@ func registryModelInfoToPluginModelInfo(model *registry.ModelInfo) pluginapi.Mod
 		SupportedInputModalities:   cloneStringSlice(model.SupportedInputModalities),
 		SupportedOutputModalities:  cloneStringSlice(model.SupportedOutputModalities),
 		Thinking:                   registryThinkingSupportToPluginThinkingSupport(model.Thinking),
-		SupportsDecisions:          model.SupportsDecisions,
 		UserDefined:                model.UserDefined,
 	}
 }
@@ -625,7 +623,7 @@ func (h *Host) callModelsForAuth(ctx context.Context, record capabilityRecord, p
 		AuthProvider: auth.Provider,
 		StorageJSON:  storageJSONFromAuth(auth),
 		Metadata:     cloneAnyMap(auth.Metadata),
-		Attributes:   authAttributes(auth),
+		Attributes:   cloneStringMap(auth.Attributes),
 		Host:         h.hostConfigSummary(),
 		HTTPClient:   h.newHTTPClient(auth),
 	})

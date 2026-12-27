@@ -2,19 +2,11 @@
 package session
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"hash"
-	"io"
-	"math"
-	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf16"
-	"unicode/utf8"
-	"unsafe"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
@@ -31,6 +23,15 @@ const (
 )
 
 var legacyClaudeSessionPattern = regexp.MustCompile(`_session_([a-f0-9-]+)$`)
+
+type canonicalRoot struct {
+	Version      string          `json:"version"`
+	Format       string          `json:"format"`
+	CallerScope  string          `json:"caller_scope"`
+	Instructions []string        `json:"instructions,omitempty"`
+	User         []canonicalPart `json:"user,omitempty"`
+	Resource     string          `json:"resource,omitempty"`
+}
 
 type canonicalPart struct {
 	Kind  string `json:"kind"`
@@ -147,72 +148,44 @@ func ClaudeMetadataIdentities(payload []byte) (sessionID, parentSessionID, agent
 		return "", "", ""
 	}
 	root := util.ParseGJSONBytesNoCopy(payload)
-	if !root.IsObject() {
-		return "", "", ""
-	}
-	var (
-		metaObj, reqObj, contentsVal ojson.Result
-		gotMeta, gotReq, gotContents bool
-	)
-	root.ForEach(func(k, v ojson.Result) bool {
-		switch k.Str {
-		case "metadata":
-			if !gotMeta {
-				metaObj = v
-				gotMeta = true
-			}
-		case "request":
-			if !gotReq {
-				reqObj = v
-				gotReq = true
-			}
-		case "contents":
-			if !gotContents {
-				contentsVal = v
-				gotContents = true
-			}
+	userID := strings.TrimSpace(root.Get("metadata.user_id").String())
+	if userID == "" {
+		req := root.Get("request")
+		if req.Exists() && !root.Get("contents").Exists() {
+			userID = strings.TrimSpace(req.Get("metadata.user_id").String())
 		}
-		return !(gotMeta && gotReq && gotContents)
-	})
-	userID := strings.TrimSpace(getFirstWinsObjectField(metaObj, "user_id").String())
-	if userID == "" && gotReq && !contentsVal.Exists() {
-		userID = strings.TrimSpace(getFirstWinsJSONPath(reqObj, "metadata", "user_id").String())
 	}
-	return parseClaudeMetadataIdentities(userID, metaObj)
-}
-
-func parseClaudeMetadataIdentities(userID string, metaObj ojson.Result) (sessionID, parentSessionID, agentID string) {
 	if userID == "" {
 		return "", "", ""
 	}
 	if strings.HasPrefix(userID, "{") {
 		parsed := ojson.Parse(userID)
-		sessionID = NormalizeExplicitID(getFirstWinsObjectField(parsed, "session_id").String())
-		parentSessionID = NormalizeExplicitID(getFirstWinsObjectField(parsed, "parent_session_id").String())
+		sessionID = NormalizeExplicitID(parsed.Get("session_id").String())
+		parentSessionID = NormalizeExplicitID(parsed.Get("parent_session_id").String())
 		if parentSessionID == "" {
-			parentSessionID = NormalizeExplicitID(getFirstWinsObjectField(parsed, "parent_agent_id").String())
+			parentSessionID = NormalizeExplicitID(parsed.Get("parent_agent_id").String())
 		}
 		if parentSessionID == "" {
-			parentSessionID = NormalizeExplicitID(getFirstWinsObjectField(parsed, "parent_id").String())
+			parentSessionID = NormalizeExplicitID(parsed.Get("parent_id").String())
 		}
-		agentID = NormalizeExplicitID(getFirstWinsObjectField(parsed, "agent_id").String())
+		agentID = NormalizeExplicitID(parsed.Get("agent_id").String())
 		if agentID == "" {
-			agentID = NormalizeExplicitID(getFirstWinsObjectField(parsed, "subagent_id").String())
+			agentID = NormalizeExplicitID(parsed.Get("subagent_id").String())
 		}
 		return sessionID, parentSessionID, agentID
 	}
 	if matches := legacyClaudeSessionPattern.FindStringSubmatch(userID); len(matches) >= 2 {
 		sid := NormalizeExplicitID(matches[1])
-		pAgent := NormalizeExplicitID(getFirstWinsObjectField(metaObj, "parent_agent_id").String())
+		pAgent := NormalizeExplicitID(root.Get("metadata.parent_agent_id").String())
 		if pAgent == "" {
-			pAgent = NormalizeExplicitID(getFirstWinsObjectField(metaObj, "parent_session_id").String())
+			pAgent = NormalizeExplicitID(root.Get("metadata.parent_session_id").String())
 		}
 		if pAgent == "" {
-			pAgent = NormalizeExplicitID(getFirstWinsObjectField(metaObj, "parent_id").String())
+			pAgent = NormalizeExplicitID(root.Get("metadata.parent_id").String())
 		}
-		ag := NormalizeExplicitID(getFirstWinsObjectField(metaObj, "agent_id").String())
+		ag := NormalizeExplicitID(root.Get("metadata.agent_id").String())
 		if ag == "" {
-			ag = NormalizeExplicitID(getFirstWinsObjectField(metaObj, "subagent_id").String())
+			ag = NormalizeExplicitID(root.Get("metadata.subagent_id").String())
 		}
 		return sid, pAgent, ag
 	}
@@ -473,8 +446,6 @@ func hasExplicitSession(headers map[string][]string, payload []byte) bool {
 		"extra_body.task_id",
 		"extra_body.parent_id",
 		"extra_body.parent_task_id",
-		"labels.cascade_id",
-		"labels.conversation_id",
 	} {
 		if NormalizeExplicitID(root.Get(path).String()) != "" {
 			return true
@@ -484,9 +455,6 @@ func hasExplicitSession(headers map[string][]string, payload []byte) bool {
 		}
 	}
 	if ClaudeMetadataSessionID(payload) != "" {
-		return true
-	}
-	if antigravitySystemInstructionSessionIDFromObjects(root, reqRoot, hasNestedReq) != "" {
 		return true
 	}
 	userID := strings.TrimSpace(root.Get("metadata.user_id").String())
@@ -522,1014 +490,313 @@ func headerValue(headers map[string][]string, name string) string {
 
 // DeriveID builds a stable identity from leading instructions and the first complete user input.
 func DeriveID(format sdktranslator.Format, payload []byte, callerScope string) string {
-	id, _ := deriveIDWithMetrics(format, payload, callerScope)
-	return id
-}
-
-func deriveIDWithMetrics(format sdktranslator.Format, payload []byte, callerScope string) (string, int64) {
-	if len(payload) == 0 || !json.Valid(payload) {
-		return "", 0
+	if len(payload) == 0 {
+		return ""
 	}
-	rootStart := skipJSONWhitespace(payload, 0)
-	if rootStart >= len(payload) || payload[rootStart] != '{' {
-		return "", 0
-	}
-	if hasJSONNumberOverflow(payload) {
-		return "", 0
+	var body map[string]any
+	if errUnmarshal := json.Unmarshal(payload, &body); errUnmarshal != nil {
+		return ""
 	}
 
-	rootEnd := len(payload)
-	for rootEnd > rootStart && isJSONWhitespace(payload[rootEnd-1]) {
-		rootEnd--
+	root := canonicalRoot{
+		Version:     identityVersion,
+		Format:      format.String(),
+		CallerScope: strings.TrimSpace(callerScope),
 	}
-	scanner := rawJSONScanner{data: payload}
-	body := rawJSONVal{kind: rawJSONObject, start: rootStart, end: rootEnd}
-
-	hasher := rootHasher{
-		version:     identityVersion,
-		format:      format.String(),
-		callerScope: strings.TrimSpace(callerScope),
+	if sourceFormatEqual(format, sdktranslator.FormatGemini) || sourceFormatEqual(format, sdktranslator.FormatAntigravity) {
+		reqBody := body
+		if req, ok := body["request"].(map[string]any); ok {
+			reqBody = req
+		}
+		root.Resource = stringField(reqBody, "cachedContent", "cached_content")
 	}
 
 	switch {
 	case sourceFormatEqual(format, sdktranslator.FormatGemini), sourceFormatEqual(format, sdktranslator.FormatAntigravity):
-		deriveGeminiRoot(&scanner, body, &hasher)
+		root.Instructions, root.User = geminiRoot(body)
 	case sourceFormatEqual(format, sdktranslator.FormatInteractions):
-		deriveInteractionsRoot(&scanner, body, &hasher)
+		root.Instructions, root.User = interactionsRoot(body)
 	case sourceFormatEqual(format, sdktranslator.FormatOpenAIResponse), sourceFormatEqual(format, sdktranslator.FormatCodex):
-		deriveResponsesRoot(&scanner, body, &hasher)
+		root.Instructions, root.User = responsesRoot(body)
 	case sourceFormatEqual(format, sdktranslator.FormatClaude):
-		deriveMessagesRoot(&scanner, body, true, &hasher)
+		root.Instructions, root.User = messagesRoot(body, true)
 	default:
-		deriveMessagesRoot(&scanner, body, false, &hasher)
+		root.Instructions, root.User = messagesRoot(body, false)
 	}
-	return hasher.finish(), scanner.scannedBytes
-}
-
-type rawJSONKind uint8
-
-const (
-	rawJSONMissing rawJSONKind = iota
-	rawJSONNull
-	rawJSONBool
-	rawJSONNumber
-	rawJSONString
-	rawJSONArray
-	rawJSONObject
-)
-
-type rawJSONVal struct {
-	kind  rawJSONKind
-	start int
-	end   int
-}
-
-func (v rawJSONVal) exists() bool {
-	return v.kind != rawJSONMissing
-}
-
-const rawJSONMemoThreshold = 4096
-
-// rawJSONScanner navigates a pre-validated JSON payload via byte offsets without
-// decoding strings or allocating DOM maps, memoizing large container/string end
-// offsets so deeply nested payloads stay linear-time.
-type rawJSONScanner struct {
-	data         []byte
-	endPos       map[int]int
-	scannedBytes int64
-}
-
-func isJSONWhitespace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
-}
-
-func skipJSONWhitespace(data []byte, pos int) int {
-	for pos < len(data) && isJSONWhitespace(data[pos]) {
-		pos++
-	}
-	return pos
-}
-
-func isJSONNumberByte(b byte) bool {
-	return (b >= '0' && b <= '9') || b == '-' || b == '+' || b == '.' || b == 'e' || b == 'E'
-}
-
-func scanJSONStringEnd(data []byte, pos int) int {
-	i := pos + 1
-	for i < len(data) {
-		idx := bytes.IndexByte(data[i:], '"')
-		if idx < 0 {
-			return len(data)
-		}
-		quotePos := i + idx
-		bs := 0
-		for k := quotePos - 1; k >= pos+1 && data[k] == '\\'; k-- {
-			bs++
-		}
-		if bs%2 == 0 {
-			return quotePos + 1
-		}
-		i = quotePos + 1
-	}
-	return len(data)
-}
-
-// hasJSONNumberOverflow checks whether any JSON number token in a syntactically
-// valid JSON document overflows float64, matching json.Unmarshal into map[string]any.
-func hasJSONNumberOverflow(data []byte) bool {
-	i := 0
-	for i < len(data) {
-		switch data[i] {
-		case '"':
-			i = scanJSONStringEnd(data, i)
-		case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
-			start := i
-			hasExp := false
-			for i < len(data) {
-				c := data[i]
-				if c == 'e' || c == 'E' {
-					hasExp = true
-					i++
-					continue
-				}
-				if (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' {
-					i++
-					continue
-				}
-				break
-			}
-			if hasExp || i-start > 300 {
-				f, errParse := strconv.ParseFloat(bytesToReadOnlyString(data[start:i]), 64)
-				if errParse != nil && math.IsInf(f, 0) {
-					return true
-				}
-			}
-		default:
-			i++
-		}
-	}
-	return false
-}
-
-func (s *rawJSONScanner) rememberEnd(start, end int) {
-	if end-start < rawJSONMemoThreshold {
-		return
-	}
-	if s.endPos == nil {
-		s.endPos = make(map[int]int)
-	}
-	s.endPos[start] = end
-}
-
-func (s *rawJSONScanner) rawBytes(v rawJSONVal) []byte {
-	if !v.exists() || v.start < 0 || v.end > len(s.data) || v.start > v.end {
-		return nil
-	}
-	return s.data[v.start:v.end]
-}
-
-func (s *rawJSONScanner) rawStringInner(v rawJSONVal) []byte {
-	if v.kind != rawJSONString || v.end-v.start < 2 {
-		return nil
-	}
-	return s.data[v.start+1 : v.end-1]
-}
-
-func (s *rawJSONScanner) skipString(pos int) int {
-	if end, ok := s.endPos[pos]; ok {
-		return end
-	}
-	end := scanJSONStringEnd(s.data, pos)
-	s.scannedBytes += int64(end - pos)
-	s.rememberEnd(pos, end)
-	return end
-}
-
-func (s *rawJSONScanner) skipValue(pos int) int {
-	if end, ok := s.endPos[pos]; ok {
-		return end
-	}
-	switch s.data[pos] {
-	case '"':
-		return s.skipString(pos)
-	case '{', '[':
-		var stackBuf [64]int
-		stack := append(stackBuf[:0], pos)
-		i := pos + 1
-		s.scannedBytes++
-		for len(stack) > 0 && i < len(s.data) {
-			switch s.data[i] {
-			case '"':
-				i = s.skipString(i)
-			case '{', '[':
-				if end, ok := s.endPos[i]; ok {
-					i = end
-				} else {
-					stack = append(stack, i)
-					i++
-					s.scannedBytes++
-				}
-			case '}', ']':
-				openPos := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				i++
-				s.scannedBytes++
-				s.rememberEnd(openPos, i)
-			default:
-				i++
-				s.scannedBytes++
-			}
-		}
-		return i
-	case 't':
-		s.scannedBytes += 4
-		return pos + 4
-	case 'f':
-		s.scannedBytes += 5
-		return pos + 5
-	case 'n':
-		s.scannedBytes += 4
-		return pos + 4
-	default:
-		i := pos
-		for i < len(s.data) && isJSONNumberByte(s.data[i]) {
-			i++
-		}
-		s.scannedBytes += int64(i - pos)
-		return i
-	}
-}
-
-func (s *rawJSONScanner) parseValAt(pos int) rawJSONVal {
-	pos = skipJSONWhitespace(s.data, pos)
-	if pos >= len(s.data) {
-		return rawJSONVal{}
-	}
-	var kind rawJSONKind
-	switch s.data[pos] {
-	case '{':
-		kind = rawJSONObject
-	case '[':
-		kind = rawJSONArray
-	case '"':
-		kind = rawJSONString
-	case 't', 'f':
-		kind = rawJSONBool
-	case 'n':
-		kind = rawJSONNull
-	default:
-		kind = rawJSONNumber
-	}
-	end := s.skipValue(pos)
-	return rawJSONVal{kind: kind, start: pos, end: end}
-}
-
-func (s *rawJSONScanner) forEachObject(obj rawJSONVal, fn func(key string, val rawJSONVal) bool) {
-	if obj.kind != rawJSONObject {
-		return
-	}
-	var keyBuf [64]byte
-	i := skipJSONWhitespace(s.data, obj.start+1)
-	for i < obj.end && s.data[i] != '}' {
-		keyEnd := s.skipString(i)
-		keyStr := decodeRawJSONStringToBuf(s.data[i+1:keyEnd-1], keyBuf[:0])
-		i = skipJSONWhitespace(s.data, keyEnd)
-		if i < obj.end && s.data[i] == ':' {
-			i = skipJSONWhitespace(s.data, i+1)
-		}
-		val := s.parseValAt(i)
-		if !fn(keyStr, val) {
-			return
-		}
-		i = skipJSONWhitespace(s.data, val.end)
-		if i < obj.end && s.data[i] == ',' {
-			i = skipJSONWhitespace(s.data, i+1)
-		}
-	}
-}
-
-func (s *rawJSONScanner) forEachArray(arr rawJSONVal, fn func(elem rawJSONVal) bool) {
-	if arr.kind != rawJSONArray {
-		return
-	}
-	i := skipJSONWhitespace(s.data, arr.start+1)
-	for i < arr.end && s.data[i] != ']' {
-		elem := s.parseValAt(i)
-		if !fn(elem) {
-			return
-		}
-		i = skipJSONWhitespace(s.data, elem.end)
-		if i < arr.end && s.data[i] == ',' {
-			i = skipJSONWhitespace(s.data, i+1)
-		}
-	}
-}
-
-func parseHex4(b []byte) (rune, bool) {
-	if len(b) < 4 {
-		return 0, false
-	}
-	var v rune
-	for i := 0; i < 4; i++ {
-		c := b[i]
-		v <<= 4
-		switch {
-		case c >= '0' && c <= '9':
-			v |= rune(c - '0')
-		case c >= 'a' && c <= 'f':
-			v |= rune(c - 'a' + 10)
-		case c >= 'A' && c <= 'F':
-			v |= rune(c - 'A' + 10)
-		default:
-			return 0, false
-		}
-	}
-	return v, true
-}
-
-// decodeJSONEscape decodes one JSON escape sequence starting at raw[0] == '\'
-// using Go encoding/json and moego/json surrogate semantics: an unpaired high
-// surrogate yields U+FFFD without consuming a following non-low-surrogate \uXXXX.
-func decodeJSONEscape(raw []byte) (rune, int) {
-	if len(raw) < 2 {
-		return utf8.RuneError, len(raw)
-	}
-	switch raw[1] {
-	case '"':
-		return '"', 2
-	case '\\':
-		return '\\', 2
-	case '/':
-		return '/', 2
-	case 'b':
-		return '\b', 2
-	case 'f':
-		return '\f', 2
-	case 'n':
-		return '\n', 2
-	case 'r':
-		return '\r', 2
-	case 't':
-		return '\t', 2
-	case 'u':
-		if len(raw) < 6 {
-			return utf8.RuneError, len(raw)
-		}
-		r1, ok1 := parseHex4(raw[2:6])
-		if !ok1 {
-			return utf8.RuneError, 6
-		}
-		if utf16.IsSurrogate(r1) {
-			if r1 <= 0xDBFF && len(raw) >= 12 && raw[6] == '\\' && raw[7] == 'u' {
-				if r2, ok2 := parseHex4(raw[8:12]); ok2 && r2 >= 0xDC00 && r2 <= 0xDFFF {
-					return utf16.DecodeRune(r1, r2), 12
-				}
-			}
-			return utf8.RuneError, 6
-		}
-		return r1, 6
-	default:
-		return utf8.RuneError, 2
-	}
-}
-
-func decodeNextRawJSONRune(rawInner []byte, pos int) (rune, int) {
-	b := rawInner[pos]
-	if b == '\\' {
-		rn, n := decodeJSONEscape(rawInner[pos:])
-		return rn, pos + n
-	}
-	if b < utf8.RuneSelf {
-		return rune(b), pos + 1
-	}
-	rn, size := utf8.DecodeRune(rawInner[pos:])
-	return rn, pos + size
-}
-
-func decodeRawJSONStringToBuf(rawInner []byte, buf []byte) string {
-	if bytes.IndexByte(rawInner, '\\') < 0 {
-		return bytesToReadOnlyString(rawInner)
-	}
-	out := buf[:0]
-	for i := 0; i < len(rawInner); {
-		rn, next := decodeNextRawJSONRune(rawInner, i)
-		i = next
-		out = utf8.AppendRune(out, rn)
-	}
-	return bytesToReadOnlyString(out)
-}
-
-func decodeRawJSONString(rawInner []byte) string {
-	if len(rawInner) == 0 {
+	if len(root.User) == 0 {
 		return ""
 	}
-	if bytes.IndexByte(rawInner, '\\') < 0 && utf8.Valid(rawInner) {
-		return bytesToReadOnlyString(rawInner)
-	}
-	var b strings.Builder
-	b.Grow(len(rawInner))
-	for i := 0; i < len(rawInner); {
-		rn, next := decodeNextRawJSONRune(rawInner, i)
-		i = next
-		b.WriteRune(rn)
-	}
-	return b.String()
+	return hashRoot(root)
 }
 
-// trimRawJSONStringBounds returns the trimmed sub-slice of rawInner corresponding
-// to strings.TrimSpace on the decoded JSON string without allocating.
-func trimRawJSONStringBounds(rawInner []byte) []byte {
-	if len(rawInner) == 0 {
-		return nil
-	}
-	if bytes.IndexByte(rawInner, '\\') < 0 {
-		start := 0
-		for start < len(rawInner) {
-			rn, size := utf8.DecodeRune(rawInner[start:])
-			if !unicode.IsSpace(rn) {
-				break
-			}
-			start += size
+func messagesRoot(body map[string]any, includeTopLevelSystem bool) ([]string, []canonicalPart) {
+	instructions := make([]string, 0)
+	if includeTopLevelSystem {
+		if system, ok := body["system"]; ok {
+			instructions = appendInstruction(instructions, system)
 		}
-		if start >= len(rawInner) {
-			return nil
-		}
-		end := len(rawInner)
-		for end > start {
-			rn, size := utf8.DecodeLastRune(rawInner[start:end])
-			if !unicode.IsSpace(rn) {
-				break
-			}
-			end -= size
-		}
-		return rawInner[start:end]
 	}
-	first := -1
-	lastEnd := 0
-	for i := 0; i < len(rawInner); {
-		rn, next := decodeNextRawJSONRune(rawInner, i)
-		if !unicode.IsSpace(rn) {
-			if first < 0 {
-				first = i
-			}
-			lastEnd = next
+	messages, _ := body["messages"].([]any)
+	for _, rawMessage := range messages {
+		message, ok := rawMessage.(map[string]any)
+		if !ok {
+			continue
 		}
-		i = next
-	}
-	if first < 0 {
-		return nil
-	}
-	return rawInner[first:lastEnd]
-}
-
-type rawCanonicalPart struct {
-	kind         string
-	mimeRaw      []byte
-	mimeLiteral  string
-	valueRaw     []byte
-	valueLiteral string
-	hasRawValue  bool
-}
-
-func deriveMessagesRoot(s *rawJSONScanner, body rawJSONVal, includeTopLevelSystem bool, hasher *rootHasher) {
-	var systemVal, messagesVal rawJSONVal
-	s.forEachObject(body, func(k string, v rawJSONVal) bool {
-		switch k {
-		case "system":
-			if includeTopLevelSystem {
-				systemVal = v
-			}
-		case "messages":
-			messagesVal = v
-		}
-		return true
-	})
-	if includeTopLevelSystem && systemVal.exists() {
-		hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, systemVal, "")
-	}
-	if messagesVal.kind != rawJSONArray {
-		return
-	}
-	s.forEachArray(messagesVal, func(rawMessage rawJSONVal) bool {
-		if rawMessage.kind != rawJSONObject {
-			return true
-		}
-		var roleVal, contentVal rawJSONVal
-		s.forEachObject(rawMessage, func(k string, v rawJSONVal) bool {
-			switch k {
-			case "role":
-				roleVal = v
-			case "content":
-				contentVal = v
-			}
-			return true
-		})
-		switch normalizedRawString(s, roleVal) {
+		role := normalizedString(message["role"])
+		switch role {
 		case "system", "developer":
-			hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, contentVal, "")
+			instructions = appendInstruction(instructions, message["content"])
 		case "user":
-			visitRawCanonicalParts(s, contentVal, "", false, nil, hasher.writePart)
-			if hasher.started {
-				return false
+			parts := canonicalParts(message["content"])
+			if len(parts) > 0 {
+				return instructions, parts
 			}
 		}
-		return true
-	})
+	}
+	return instructions, nil
 }
 
-func deriveResponsesRoot(s *rawJSONScanner, body rawJSONVal, hasher *rootHasher) {
-	var instructionsVal, inputVal rawJSONVal
-	s.forEachObject(body, func(k string, v rawJSONVal) bool {
-		switch k {
-		case "instructions":
-			instructionsVal = v
-		case "input":
-			inputVal = v
+func responsesRoot(body map[string]any) ([]string, []canonicalPart) {
+	instructions := make([]string, 0)
+	if value, ok := body["instructions"]; ok {
+		instructions = appendInstruction(instructions, value)
+	}
+	input, ok := body["input"]
+	if !ok {
+		return instructions, nil
+	}
+	if inputString, okString := input.(string); okString {
+		return instructions, canonicalParts(inputString)
+	}
+	items, _ := input.([]any)
+	for _, rawItem := range items {
+		item, okItem := rawItem.(map[string]any)
+		if !okItem {
+			continue
 		}
-		return true
-	})
-	if instructionsVal.exists() {
-		hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, instructionsVal, "")
-	}
-	if !inputVal.exists() {
-		return
-	}
-	if inputVal.kind == rawJSONString {
-		visitRawCanonicalParts(s, inputVal, "", false, nil, hasher.writePart)
-		return
-	}
-	if inputVal.kind != rawJSONArray {
-		return
-	}
-	s.forEachArray(inputVal, func(rawItem rawJSONVal) bool {
-		if rawItem.kind != rawJSONObject {
-			return true
-		}
-		var roleVal, contentVal rawJSONVal
-		s.forEachObject(rawItem, func(k string, v rawJSONVal) bool {
-			switch k {
-			case "role":
-				roleVal = v
-			case "content":
-				contentVal = v
-			}
-			return true
-		})
-		switch normalizedRawString(s, roleVal) {
+		role := normalizedString(item["role"])
+		switch role {
 		case "system", "developer":
-			hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, contentVal, "")
+			instructions = appendInstruction(instructions, item["content"])
 		case "user":
-			visitRawCanonicalParts(s, contentVal, "", false, nil, hasher.writePart)
-			if hasher.started {
-				return false
+			parts := canonicalParts(item["content"])
+			if len(parts) > 0 {
+				return instructions, parts
 			}
 		}
-		return true
-	})
+	}
+	return instructions, nil
 }
 
-func deriveGeminiRoot(s *rawJSONScanner, body rawJSONVal, hasher *rootHasher) {
-	reqBody := body
-	var nestedReq rawJSONVal
-	s.forEachObject(body, func(k string, v rawJSONVal) bool {
-		if k == "request" {
-			nestedReq = v
-		}
-		return true
-	})
-	if nestedReq.kind == rawJSONObject {
-		reqBody = nestedReq
+func geminiRoot(body map[string]any) ([]string, []canonicalPart) {
+	if req, ok := body["request"].(map[string]any); ok {
+		body = req
 	}
-
-	var cachedCamel, cachedSnake, sysCamel, sysSnake, contentsVal rawJSONVal
-	s.forEachObject(reqBody, func(k string, v rawJSONVal) bool {
-		switch k {
-		case "cachedContent":
-			cachedCamel = v
-		case "cached_content":
-			cachedSnake = v
-		case "systemInstruction":
-			sysCamel = v
-		case "system_instruction":
-			sysSnake = v
-		case "contents":
-			contentsVal = v
-		}
-		return true
-	})
-	hasher.resourceRaw = firstTrimmedRawString(s, cachedCamel, cachedSnake)
-	if sysVal, ok := firstNonNullRawVal(sysCamel, sysSnake); ok {
-		hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, rawContentValue(s, sysVal), "")
+	instructions := make([]string, 0)
+	if value, ok := firstField(body, "systemInstruction", "system_instruction"); ok {
+		instructions = appendInstruction(instructions, contentValue(value))
 	}
-	if contentsVal.kind != rawJSONArray {
-		return
+	contents, _ := body["contents"].([]any)
+	for _, rawContent := range contents {
+		content, okContent := rawContent.(map[string]any)
+		if !okContent || normalizedString(content["role"]) != "user" {
+			continue
+		}
+		parts := canonicalParts(contentValue(content))
+		if len(parts) > 0 {
+			return instructions, parts
+		}
 	}
-	s.forEachArray(contentsVal, func(rawContent rawJSONVal) bool {
-		if rawContent.kind != rawJSONObject {
-			return true
-		}
-		var roleVal, contentVal, partsVal, textVal rawJSONVal
-		s.forEachObject(rawContent, func(k string, v rawJSONVal) bool {
-			switch k {
-			case "role":
-				roleVal = v
-			case "content":
-				contentVal = v
-			case "parts":
-				partsVal = v
-			case "text":
-				textVal = v
-			}
-			return true
-		})
-		if !isGeminiUserRoleRaw(s, roleVal) {
-			return true
-		}
-		turnContent, _ := selectRawContentField(rawContent, contentVal, partsVal, textVal)
-		visitRawCanonicalParts(s, turnContent, "", false, nil, hasher.writePart)
-		return !hasher.started
-	})
+	return instructions, nil
 }
 
-func isGeminiUserRoleRaw(s *rawJSONScanner, roleVal rawJSONVal) bool {
-	if !roleVal.exists() || roleVal.kind == rawJSONNull {
-		return true
+func interactionsRoot(body map[string]any) ([]string, []canonicalPart) {
+	instructions := make([]string, 0)
+	if value, ok := firstField(body, "system_instruction", "systemInstruction"); ok {
+		instructions = appendInstruction(instructions, contentValue(value))
 	}
-	if roleVal.kind != rawJSONString {
-		return false
+	input, ok := body["input"]
+	if !ok {
+		return instructions, nil
 	}
-	trimmed := normalizedRawString(s, roleVal)
-	return trimmed == "" || trimmed == "user"
-}
-
-func deriveInteractionsRoot(s *rawJSONScanner, body rawJSONVal, hasher *rootHasher) {
-	var sysSnake, sysCamel, inputVal rawJSONVal
-	s.forEachObject(body, func(k string, v rawJSONVal) bool {
-		switch k {
-		case "system_instruction":
-			sysSnake = v
-		case "systemInstruction":
-			sysCamel = v
-		case "input":
-			inputVal = v
-		}
-		return true
-	})
-	if sysVal, ok := firstNonNullRawVal(sysSnake, sysCamel); ok {
-		hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, rawContentValue(s, sysVal), "")
+	if inputString, okString := input.(string); okString {
+		return instructions, canonicalParts(inputString)
 	}
-	if !inputVal.exists() {
-		return
-	}
-	if inputVal.kind == rawJSONString {
-		visitRawCanonicalParts(s, inputVal, "", false, nil, hasher.writePart)
-		return
-	}
-
-	var visitEntry func(current rawJSONVal, inheritedRole string) bool
-	visitEntry = func(current rawJSONVal, inheritedRole string) bool {
-		if current.kind == rawJSONArray {
-			stopped := false
-			s.forEachArray(current, func(child rawJSONVal) bool {
-				if visitEntry(child, inheritedRole) {
-					stopped = true
-					return false
-				}
-				return true
-			})
-			return stopped
+	for _, entry := range flattenInteractionEntries(input) {
+		if text, okString := entry.(string); okString {
+			return instructions, canonicalParts(text)
 		}
-		if current.kind == rawJSONString {
-			visitRawCanonicalParts(s, current, "", false, nil, hasher.writePart)
-			return true
+		step, okStep := entry.(map[string]any)
+		if !okStep {
+			continue
 		}
-		if current.kind != rawJSONObject {
-			return false
-		}
-
-		var roleVal, typeVal, stepsVal, contentVal, partsVal, textVal rawJSONVal
-		s.forEachObject(current, func(k string, v rawJSONVal) bool {
-			switch k {
-			case "role":
-				roleVal = v
-			case "type":
-				typeVal = v
-			case "steps":
-				stepsVal = v
-			case "content":
-				contentVal = v
-			case "parts":
-				partsVal = v
-			case "text":
-				textVal = v
-			}
-			return true
-		})
-
-		ownRole := normalizedRawString(s, roleVal)
-		role := ownRole
-		if role == "" {
-			role = inheritedRole
-		}
-		if stepsVal.kind == rawJSONArray {
-			stopped := false
-			s.forEachArray(stepsVal, func(child rawJSONVal) bool {
-				if visitEntry(child, role) {
-					stopped = true
-					return false
-				}
-				return true
-			})
-			return stopped
-		}
-
-		stepContent, isSelf := selectRawContentField(current, contentVal, partsVal, textVal)
-		stepInheritedRole := ""
-		if isSelf && role != "" && ownRole == "" {
-			stepInheritedRole = role
-		}
-
-		stepType := normalizedRawString(s, typeVal)
+		role := normalizedString(step["role"])
+		stepType := normalizedString(step["type"])
 		if role == "system" || role == "developer" || stepType == "system_instruction" || stepType == "developer_instruction" {
-			hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, stepContent, stepInheritedRole)
-			return false
+			instructions = appendInstruction(instructions, contentValue(step))
+			continue
 		}
 		if role == "user" || stepType == "user_input" || ((stepType == "message" || stepType == "") && role == "") {
-			visitRawCanonicalParts(s, stepContent, stepInheritedRole, false, nil, hasher.writePart)
-			return true
+			return instructions, canonicalParts(contentValue(step))
 		}
-		return false
 	}
-	visitEntry(inputVal, "")
+	return instructions, nil
 }
 
-func appendInstructionFromRawJSON(s *rawJSONScanner, instructions []string, value rawJSONVal, inheritedRole string) []string {
-	var builder strings.Builder
-	runeCount := 0
-	stop := func() bool {
-		return runeCount >= instructionRuneLimit
-	}
-	visitRawCanonicalParts(s, value, inheritedRole, true, stop, func(part rawCanonicalPart) {
-		if part.kind != "text" || runeCount >= instructionRuneLimit {
-			return
-		}
-		if part.hasRawValue {
-			if len(part.valueRaw) == 0 {
-				return
+func flattenInteractionEntries(value any) []any {
+	entries := make([]any, 0)
+	var appendValue func(any, string)
+	appendValue = func(current any, inheritedRole string) {
+		switch typed := current.(type) {
+		case []any:
+			for _, child := range typed {
+				appendValue(child, inheritedRole)
 			}
-			if runeCount > 0 {
-				builder.WriteByte('\n')
-				runeCount++
-				if runeCount >= instructionRuneLimit {
-					return
+		case map[string]any:
+			role := normalizedString(typed["role"])
+			if role == "" {
+				role = inheritedRole
+			}
+			if steps, ok := typed["steps"].([]any); ok {
+				for _, child := range steps {
+					appendValue(child, role)
 				}
+				return
 			}
-			for i := 0; i < len(part.valueRaw) && runeCount < instructionRuneLimit; {
-				rn, next := decodeNextRawJSONRune(part.valueRaw, i)
-				i = next
-				builder.WriteRune(rn)
-				runeCount++
+			if role != "" && normalizedString(typed["role"]) == "" {
+				cloned := make(map[string]any, len(typed)+1)
+				for key, child := range typed {
+					cloned[key] = child
+				}
+				cloned["role"] = role
+				typed = cloned
 			}
-			return
+			entries = append(entries, typed)
+		default:
+			entries = append(entries, typed)
 		}
-		if part.valueLiteral == "" {
-			return
+	}
+	appendValue(value, "")
+	return entries
+}
+
+func appendInstruction(instructions []string, value any) []string {
+	parts := canonicalParts(value)
+	var builder strings.Builder
+	for _, part := range parts {
+		if part.Kind != "text" || part.Value == "" {
+			continue
 		}
-		if runeCount > 0 {
+		if builder.Len() > 0 {
 			builder.WriteByte('\n')
-			runeCount++
-			if runeCount >= instructionRuneLimit {
-				return
-			}
 		}
-		for _, rn := range part.valueLiteral {
-			builder.WriteRune(rn)
-			runeCount++
-			if runeCount >= instructionRuneLimit {
-				return
-			}
-		}
-	})
-	if runeCount == 0 {
+		builder.WriteString(part.Value)
+	}
+	if builder.Len() == 0 {
 		return instructions
 	}
-	return append(instructions, builder.String())
+	return append(instructions, truncateRunes(builder.String(), instructionRuneLimit))
 }
 
-func visitRawCanonicalParts(s *rawJSONScanner, value rawJSONVal, inheritedRole string, textOnly bool, stop func() bool, emit func(rawCanonicalPart)) {
-	if !value.exists() || value.kind == rawJSONNull {
+func canonicalParts(value any) []canonicalPart {
+	parts := make([]canonicalPart, 0)
+	appendCanonicalParts(&parts, value)
+	return parts
+}
+
+func appendCanonicalParts(parts *[]canonicalPart, value any) {
+	switch typed := value.(type) {
+	case nil:
 		return
-	}
-	if stop != nil && stop() {
-		return
-	}
-	switch value.kind {
-	case rawJSONString:
-		if inner := s.rawStringInner(value); len(inner) > 0 {
-			emit(rawCanonicalPart{kind: "text", valueRaw: inner, hasRawValue: true})
+	case string:
+		if typed != "" {
+			*parts = append(*parts, canonicalPart{Kind: "text", Value: typed})
 		}
-	case rawJSONArray:
-		s.forEachArray(value, func(child rawJSONVal) bool {
-			visitRawCanonicalParts(s, child, "", textOnly, stop, emit)
-			return stop == nil || !stop()
-		})
-	case rawJSONObject:
-		var (
-			textVal, contentVal, partsVal, imageURLVal rawJSONVal
-			inlineDataVal, inlineDataSnakeVal          rawJSONVal
-			fileDataVal, fileDataSnakeVal              rawJSONVal
-			sourceVal, typeVal, mediaTypeVal           rawJSONVal
-		)
-		s.forEachObject(value, func(k string, v rawJSONVal) bool {
-			switch k {
-			case "text":
-				textVal = v
-			case "content":
-				contentVal = v
-			case "parts":
-				partsVal = v
-			case "image_url":
-				imageURLVal = v
-			case "inlineData":
-				inlineDataVal = v
-			case "inline_data":
-				inlineDataSnakeVal = v
-			case "fileData":
-				fileDataVal = v
-			case "file_data":
-				fileDataSnakeVal = v
-			case "source":
-				sourceVal = v
-			case "type":
-				typeVal = v
-			case "media_type":
-				mediaTypeVal = v
-			}
-			return true
-		})
-		if textVal.kind == rawJSONString {
-			if inner := s.rawStringInner(textVal); len(inner) > 0 {
-				emit(rawCanonicalPart{kind: "text", valueRaw: inner, hasRawValue: true})
-			}
+	case []any:
+		for _, child := range typed {
+			appendCanonicalParts(parts, child)
+		}
+	case map[string]any:
+		if text, ok := typed["text"].(string); ok {
+			appendCanonicalParts(parts, text)
 			return
 		}
-		if contentVal.exists() && contentVal.kind != rawJSONNull {
-			visitRawCanonicalParts(s, contentVal, "", textOnly, stop, emit)
+		if nested, ok := typed["content"]; ok {
+			appendCanonicalParts(parts, nested)
 			return
 		}
-		if partsVal.exists() && partsVal.kind != rawJSONNull {
-			visitRawCanonicalParts(s, partsVal, "", textOnly, stop, emit)
+		if nested, ok := typed["parts"]; ok {
+			appendCanonicalParts(parts, nested)
 			return
 		}
-		if imageURLVal.exists() && imageURLVal.kind != rawJSONNull {
-			visitRawMediaPart(s, "image", imageURLVal, "", textOnly, stop, emit)
+		if imageURL, ok := typed["image_url"]; ok {
+			appendMediaPart(parts, "image", imageURL, "")
 			return
 		}
-		if inlineData, ok := firstNonNullRawVal(inlineDataVal, inlineDataSnakeVal); ok {
-			visitRawMediaPart(s, "inline_data", inlineData, "", textOnly, stop, emit)
+		if inlineData, ok := firstField(typed, "inlineData", "inline_data"); ok {
+			appendMediaPart(parts, "inline_data", inlineData, "")
 			return
 		}
-		if fileData, ok := firstNonNullRawVal(fileDataVal, fileDataSnakeVal); ok {
-			visitRawMediaPart(s, "file", fileData, "", textOnly, stop, emit)
+		if fileData, ok := firstField(typed, "fileData", "file_data"); ok {
+			appendMediaPart(parts, "file", fileData, "")
 			return
 		}
-		if sourceVal.exists() && sourceVal.kind != rawJSONNull {
-			visitRawMediaPart(s, normalizedRawString(s, typeVal), sourceVal, normalizedRawString(s, mediaTypeVal), textOnly, stop, emit)
+		if source, ok := typed["source"]; ok {
+			appendMediaPart(parts, normalizedString(typed["type"]), source, normalizedString(typed["media_type"]))
 			return
 		}
-		if contentVal.exists() || partsVal.exists() || imageURLVal.exists() || inlineDataVal.exists() || inlineDataSnakeVal.exists() || fileDataVal.exists() || fileDataSnakeVal.exists() || sourceVal.exists() {
-			return
-		}
-		if textOnly {
-			return
-		}
-		var decoded any
-		if errUnmarshal := json.UnmarshalNoCopy(s.rawBytes(value), &decoded); errUnmarshal == nil {
-			if inheritedRole != "" {
-				if objMap, okMap := decoded.(map[string]any); okMap && normalizedString(objMap["role"]) == "" {
-					objMap["role"] = inheritedRole
-				}
-			}
-			normalized := normalizeJSONValue(decoded)
-			if encoded, errMarshal := json.Marshal(normalized); errMarshal == nil && len(encoded) > 0 {
-				emit(rawCanonicalPart{kind: "json", valueLiteral: string(encoded)})
-			}
-		}
-	case rawJSONBool:
-		if !textOnly {
-			if s.data[value.start] == 't' {
-				emit(rawCanonicalPart{kind: "json", valueLiteral: "true"})
-			} else {
-				emit(rawCanonicalPart{kind: "json", valueLiteral: "false"})
-			}
+		normalized := normalizeJSONValue(typed)
+		encoded, errMarshal := json.Marshal(normalized)
+		if errMarshal == nil && len(encoded) > 0 {
+			*parts = append(*parts, canonicalPart{Kind: "json", Value: string(encoded)})
 		}
 	default:
-		if textOnly {
-			return
-		}
-		var decoded any
-		if errUnmarshal := json.UnmarshalNoCopy(s.rawBytes(value), &decoded); errUnmarshal == nil {
-			if encoded, errMarshal := json.Marshal(decoded); errMarshal == nil && len(encoded) > 0 {
-				emit(rawCanonicalPart{kind: "json", valueLiteral: string(encoded)})
-			}
+		encoded, errMarshal := json.Marshal(typed)
+		if errMarshal == nil && len(encoded) > 0 {
+			*parts = append(*parts, canonicalPart{Kind: "json", Value: string(encoded)})
 		}
 	}
 }
 
-func visitRawMediaPart(s *rawJSONScanner, kind string, value rawJSONVal, fallbackMIME string, textOnly bool, stop func() bool, emit func(rawCanonicalPart)) {
+func appendMediaPart(parts *[]canonicalPart, kind string, value any, fallbackMIME string) {
 	kind = strings.TrimSpace(kind)
 	if kind == "" {
 		kind = "media"
 	}
-	switch value.kind {
-	case rawJSONString:
-		if inner := s.rawStringInner(value); len(inner) > 0 {
-			emit(rawCanonicalPart{kind: kind, mimeLiteral: fallbackMIME, valueRaw: inner, hasRawValue: true})
+	switch typed := value.(type) {
+	case string:
+		if typed != "" {
+			*parts = append(*parts, canonicalPart{Kind: kind, MIME: fallbackMIME, Value: typed})
 		}
-	case rawJSONObject:
-		if textOnly && kind != "text" {
-			return
+	case map[string]any:
+		mime := stringField(typed, "mimeType", "mime_type", "media_type")
+		if mime == "" {
+			mime = fallbackMIME
 		}
-		var (
-			mimeCamel, mimeSnake, mediaTypeVal         rawJSONVal
-			urlVal, uriVal, fileURICamel, fileURISnake rawJSONVal
-			dataVal                                    rawJSONVal
-		)
-		s.forEachObject(value, func(k string, v rawJSONVal) bool {
-			switch k {
-			case "mimeType":
-				mimeCamel = v
-			case "mime_type":
-				mimeSnake = v
-			case "media_type":
-				mediaTypeVal = v
-			case "url":
-				urlVal = v
-			case "uri":
-				uriVal = v
-			case "fileUri":
-				fileURICamel = v
-			case "file_uri":
-				fileURISnake = v
-			case "data":
-				dataVal = v
-			}
-			return true
-		})
-		mimeRaw := firstTrimmedRawString(s, mimeCamel, mimeSnake, mediaTypeVal)
-		mimeLiteral := ""
-		if len(mimeRaw) == 0 {
-			mimeLiteral = fallbackMIME
-		}
-		mediaRaw := firstTrimmedRawString(s, urlVal, uriVal, fileURICamel, fileURISnake, dataVal)
-		if len(mediaRaw) > 0 {
-			emit(rawCanonicalPart{
-				kind:        kind,
-				mimeRaw:     mimeRaw,
-				mimeLiteral: mimeLiteral,
-				valueRaw:    mediaRaw,
-				hasRawValue: true,
-			})
+		mediaValue := stringField(typed, "url", "uri", "fileUri", "file_uri", "data")
+		if mediaValue != "" {
+			*parts = append(*parts, canonicalPart{Kind: kind, MIME: mime, Value: mediaValue})
 		}
 	default:
-		visitRawCanonicalParts(s, value, "", textOnly, stop, emit)
+		appendCanonicalParts(parts, typed)
 	}
 }
 
-func rawContentValue(s *rawJSONScanner, value rawJSONVal) rawJSONVal {
-	if value.kind != rawJSONObject {
+func contentValue(value any) any {
+	object, ok := value.(map[string]any)
+	if !ok {
 		return value
 	}
-	var contentVal, partsVal, textVal rawJSONVal
-	s.forEachObject(value, func(k string, v rawJSONVal) bool {
-		switch k {
-		case "content":
-			contentVal = v
-		case "parts":
-			partsVal = v
-		case "text":
-			textVal = v
-		}
-		return true
-	})
-	selected, _ := selectRawContentField(value, contentVal, partsVal, textVal)
-	return selected
-}
-
-func selectRawContentField(obj, contentVal, partsVal, textVal rawJSONVal) (rawJSONVal, bool) {
-	if contentVal.exists() && contentVal.kind != rawJSONNull {
-		return contentVal, false
+	if content, exists := object["content"]; exists {
+		return content
 	}
-	if partsVal.exists() && partsVal.kind != rawJSONNull {
-		return partsVal, false
+	if parts, exists := object["parts"]; exists {
+		return parts
 	}
-	if textVal.exists() && textVal.kind != rawJSONNull {
-		return textVal, false
+	if text, exists := object["text"]; exists {
+		return text
 	}
-	if contentVal.exists() || partsVal.exists() || textVal.exists() {
-		return rawJSONVal{}, false
-	}
-	return obj, true
+	return object
 }
 
 func normalizeJSONValue(value any) any {
@@ -1554,178 +821,12 @@ func normalizeJSONValue(value any) any {
 	}
 }
 
-// rootHasher streams the canonical root JSON representation directly into SHA-256
-// without materializing a root-sized marshaled buffer or full unescaped media strings.
-type rootHasher struct {
-	h            hash.Hash
-	version      string
-	format       string
-	callerScope  string
-	instructions []string
-	resourceRaw  []byte
-	started      bool
-	scratch      [4096]byte
-}
-
-func (r *rootHasher) writeByte(b byte) {
-	r.scratch[0] = b
-	_, _ = r.h.Write(r.scratch[:1])
-}
-
-func (r *rootHasher) writeRawString(s string) {
-	if sw, ok := r.h.(io.StringWriter); ok {
-		_, _ = sw.WriteString(s)
-		return
-	}
-	for len(s) > 0 {
-		n := copy(r.scratch[:], s)
-		_, _ = r.h.Write(r.scratch[:n])
-		s = s[n:]
-	}
-}
-
-func isSafeJSONASCII(b byte) bool {
-	return b >= 0x20 && b < 0x7f && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&'
-}
-
-func (r *rootHasher) writeMarshaledSegment(seg []byte) {
-	encoded, errMarshal := json.Marshal(bytesToReadOnlyString(seg))
-	if errMarshal == nil && len(encoded) >= 2 {
-		_, _ = r.h.Write(encoded[1 : len(encoded)-1])
-	}
-}
-
-func (r *rootHasher) writeJSONString(s string) {
-	r.writeByte('"')
-	i := 0
-	for i < len(s) {
-		start := i
-		for i < len(s) && isSafeJSONASCII(s[i]) {
-			i++
-		}
-		if i > start {
-			r.writeRawString(s[start:i])
-			if i >= len(s) {
-				break
-			}
-		}
-		segStart := i
-		const maxSegBytes = 4096
-		for i < len(s) && !isSafeJSONASCII(s[i]) {
-			if s[i] < utf8.RuneSelf {
-				i++
-			} else {
-				_, size := utf8.DecodeRuneInString(s[i:])
-				i += size
-			}
-			if i-segStart >= maxSegBytes {
-				break
-			}
-		}
-		if i > segStart {
-			encoded, errMarshal := json.Marshal(s[segStart:i])
-			if errMarshal == nil && len(encoded) >= 2 {
-				_, _ = r.h.Write(encoded[1 : len(encoded)-1])
-			}
-		}
-	}
-	r.writeByte('"')
-}
-
-// writeRawJSONString streams a raw JSON string inner byte slice (from a validated
-// JSON document) directly into the SHA-256 hash using exact moego/json unescape
-// and canonical re-escape semantics with bounded stack memory.
-func (r *rootHasher) writeRawJSONString(rawInner []byte) {
-	r.writeByte('"')
-	i := 0
-	for i < len(rawInner) {
-		start := i
-		for i < len(rawInner) && isSafeJSONASCII(rawInner[i]) {
-			i++
-		}
-		if i > start {
-			_, _ = r.h.Write(rawInner[start:i])
-			if i >= len(rawInner) {
-				break
-			}
-		}
-
-		var buf [512]byte
-		n := 0
-		for i < len(rawInner) && !isSafeJSONASCII(rawInner[i]) && n <= len(buf)-utf8.UTFMax {
-			rn, next := decodeNextRawJSONRune(rawInner, i)
-			i = next
-			if rn < utf8.RuneSelf && isSafeJSONASCII(byte(rn)) {
-				if n > 0 {
-					r.writeMarshaledSegment(buf[:n])
-					n = 0
-				}
-				r.writeByte(byte(rn))
-				continue
-			}
-			n += utf8.EncodeRune(buf[n:], rn)
-		}
-		if n > 0 {
-			r.writeMarshaledSegment(buf[:n])
-		}
-	}
-	r.writeByte('"')
-}
-
-func (r *rootHasher) writePart(part rawCanonicalPart) {
-	if !r.started {
-		r.started = true
-		r.h = sha256.New()
-		r.writeRawString(`{"version":`)
-		r.writeJSONString(r.version)
-		r.writeRawString(`,"format":`)
-		r.writeJSONString(r.format)
-		r.writeRawString(`,"caller_scope":`)
-		r.writeJSONString(r.callerScope)
-		if len(r.instructions) > 0 {
-			r.writeRawString(`,"instructions":[`)
-			for idx, inst := range r.instructions {
-				if idx > 0 {
-					r.writeByte(',')
-				}
-				r.writeJSONString(inst)
-			}
-			r.writeByte(']')
-		}
-		r.writeRawString(`,"user":[`)
-	} else {
-		r.writeByte(',')
-	}
-	r.writeRawString(`{"kind":`)
-	r.writeJSONString(part.kind)
-	if len(part.mimeRaw) > 0 {
-		r.writeRawString(`,"mime":`)
-		r.writeRawJSONString(part.mimeRaw)
-	} else if part.mimeLiteral != "" {
-		r.writeRawString(`,"mime":`)
-		r.writeJSONString(part.mimeLiteral)
-	}
-	r.writeRawString(`,"value":`)
-	if part.hasRawValue {
-		r.writeRawJSONString(part.valueRaw)
-	} else {
-		r.writeJSONString(part.valueLiteral)
-	}
-	r.writeByte('}')
-}
-
-func (r *rootHasher) finish() string {
-	if !r.started {
+func hashRoot(root canonicalRoot) string {
+	encoded, errMarshal := json.Marshal(root)
+	if errMarshal != nil {
 		return ""
 	}
-	r.writeByte(']')
-	if len(r.resourceRaw) > 0 {
-		r.writeRawString(`,"resource":`)
-		r.writeRawJSONString(r.resourceRaw)
-	}
-	r.writeByte('}')
-	var sum [sha256.Size]byte
-	r.h.Sum(sum[:0])
+	sum := sha256.Sum256(encoded)
 	return identityPrefix + hex.EncodeToString(sum[:])
 }
 
@@ -1793,28 +894,22 @@ func metadataString(metadata map[string]any, key string) string {
 	return strings.TrimSpace(fmt.Sprint(value))
 }
 
-func firstNonNullRawVal(values ...rawJSONVal) (rawJSONVal, bool) {
-	for _, value := range values {
-		if value.exists() && value.kind != rawJSONNull {
+func firstField(object map[string]any, keys ...string) (any, bool) {
+	for _, key := range keys {
+		if value, ok := object[key]; ok {
 			return value, true
 		}
 	}
-	return rawJSONVal{}, false
+	return nil, false
 }
 
-func firstTrimmedRawString(s *rawJSONScanner, values ...rawJSONVal) []byte {
-	value, ok := firstNonNullRawVal(values...)
-	if !ok || value.kind != rawJSONString {
-		return nil
-	}
-	return trimRawJSONStringBounds(s.rawStringInner(value))
-}
-
-func normalizedRawString(s *rawJSONScanner, value rawJSONVal) string {
-	if value.kind != rawJSONString {
+func stringField(object map[string]any, keys ...string) string {
+	value, ok := firstField(object, keys...)
+	if !ok {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSpace(decodeRawJSONString(s.rawStringInner(value))))
+	text, _ := value.(string)
+	return strings.TrimSpace(text)
 }
 
 func normalizedString(value any) string {
@@ -1822,11 +917,15 @@ func normalizedString(value any) string {
 	return strings.ToLower(strings.TrimSpace(text))
 }
 
-func bytesToReadOnlyString(b []byte) string {
-	if len(b) == 0 {
+func truncateRunes(value string, limit int) string {
+	if limit <= 0 {
 		return ""
 	}
-	return unsafe.String(unsafe.SliceData(b), len(b))
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit])
 }
 
 func sourceFormatEqual(left, right sdktranslator.Format) bool {

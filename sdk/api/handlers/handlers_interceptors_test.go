@@ -1604,7 +1604,6 @@ func TestHandlerWebSocketResponseObserverForwardsToPluginHost(t *testing.T) {
 					Model:        req.Model,
 					Provider:     "codex",
 					AuthID:       "auth-test",
-					AccountID:    "acct-ws-forward",
 					EventType:    "codex.rate_limits",
 					Payload:      []byte(`{"type":"codex.rate_limits"}`),
 				})
@@ -1632,9 +1631,6 @@ func TestHandlerWebSocketResponseObserverForwardsToPluginHost(t *testing.T) {
 	}
 	if observed[0].AuthID != "auth-test" {
 		t.Fatalf("AuthID = %q, want auth-test", observed[0].AuthID)
-	}
-	if observed[0].AccountID != "acct-ws-forward" {
-		t.Fatalf("AccountID = %q, want acct-ws-forward", observed[0].AccountID)
 	}
 	if observed[0].RequestID == "" {
 		t.Fatal("RequestID is empty, want populated request ID")

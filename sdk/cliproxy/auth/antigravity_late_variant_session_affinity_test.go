@@ -567,7 +567,7 @@ func TestAntigravityLateVariantSessionAffinityQuotaHandling(t *testing.T) {
 							ch <- cliproxyexecutor.StreamChunk{
 								Err: &lateVariantStatusError{
 									code:       http.StatusTooManyRequests,
-									msg:        `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED"}]}}`,
+									msg:        "QUOTA_EXHAUSTED",
 									retryAfter: &retryAfter,
 								},
 							}

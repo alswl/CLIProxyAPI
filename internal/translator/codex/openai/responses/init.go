@@ -3,22 +3,17 @@ package responses
 import (
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/translator/translator"
 )
 
 func init() {
-	sdktranslator.Default().RegisterModelOnlyResponse(
-		sdktranslator.FromString(OpenaiResponse),
-		sdktranslator.FromString(Codex),
+	translator.Register(
+		OpenaiResponse,
+		Codex,
 		ConvertOpenAIResponsesRequestToCodex,
 		interfaces.TranslateResponse{
 			Stream:    ConvertCodexResponseToOpenAIResponses,
 			NonStream: ConvertCodexResponseToOpenAIResponsesNonStream,
 		},
-	)
-	sdktranslator.RegisterRequestDoc(
-		sdktranslator.FromString(OpenaiResponse),
-		sdktranslator.FromString(Codex),
-		ConvertOpenAIResponsesRequestToCodexDoc,
 	)
 }

@@ -8,38 +8,24 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
 const homeResultExecutorType = "home-result"
 
 type homeAuthPreparationModelKey struct{}
 
-// ReportHomeAuthPreparationFailure reports a raw upstream 401 or 429 from a
-// preparer which does not expose a typed error.
+// ReportHomeAuthPreparationFailure publishes an upstream 401 or 429 using the
+// credential snapshot used for that call. Report from the preparer, not from each
+// request waiting on a shared preparation.
 func ReportHomeAuthPreparationFailure(ctx context.Context, auth *Auth, status int, body []byte) {
-	if ctx == nil || auth == nil || (status != http.StatusUnauthorized && status != http.StatusTooManyRequests) {
-		return
-	}
-	if model, _ := ctx.Value(homeAuthPreparationModelKey{}).(string); model != "" {
-		publishHomeCredentialFailure(ctx, auth, auth.Provider, model, AccessTokenSHA256(auth), coreusage.Failure{StatusCode: status, Body: string(body)})
-	}
-}
-
-// ReportHomeAuthPreparationError classifies the upstream error only for a Home
-// selection, once in the preparer rather than once per waiting request.
-func ReportHomeAuthPreparationError(ctx context.Context, auth *Auth, err error, cfg *config.Config) {
-	if ctx == nil || auth == nil || err == nil {
+	if ctx == nil || (status != http.StatusUnauthorized && status != http.StatusTooManyRequests) {
 		return
 	}
 	model, _ := ctx.Value(homeAuthPreparationModelKey{}).(string)
-	if model == "" {
+	if model == "" || auth == nil {
 		return
 	}
-	failure := UsageFailureFromError(auth.Provider, err, ResolveRequestScopedErrorRules(auth, cfg))
-	if failure.StatusCode >= http.StatusBadRequest && failure.StatusCode <= 599 {
-		publishHomeCredentialFailure(ctx, auth, auth.Provider, model, AccessTokenSHA256(auth), failure)
-	}
+	publishHomeCredentialFailure(ctx, auth, auth.Provider, model, AccessTokenSHA256(auth), status, string(body))
 }
 
 // ReportHomeUnauthorized publishes a result-only zero-token usage record for an
@@ -49,24 +35,20 @@ func (m *Manager) ReportHomeUnauthorized(ctx context.Context, auth *Auth, provid
 	if len(upstreamBody) > 0 {
 		failureBody = string(upstreamBody[0])
 	}
-	m.reportHomeUnauthorized(ctx, auth, provider, model, AccessTokenSHA256(auth), failureBody, coreusage.UpstreamObserverFromContext(ctx).Snapshot())
+	m.reportHomeUnauthorized(ctx, auth, provider, model, AccessTokenSHA256(auth), failureBody)
 }
 
-func (m *Manager) reportHomeUnauthorized(ctx context.Context, auth *Auth, provider, model, accessTokenSHA256, failureBody string, target coreusage.UpstreamTarget) {
+func (m *Manager) reportHomeUnauthorized(ctx context.Context, auth *Auth, provider, model, accessTokenSHA256, failureBody string) {
 	if m == nil {
 		return
 	}
 	if failureBody == "" {
 		failureBody = "upstream unauthorized"
 	}
-	publishHomeCredentialFailureWithTarget(ctx, auth, provider, model, accessTokenSHA256, coreusage.Failure{StatusCode: http.StatusUnauthorized, Body: failureBody}, target)
+	publishHomeCredentialFailure(ctx, auth, provider, model, accessTokenSHA256, http.StatusUnauthorized, failureBody)
 }
 
-func publishHomeCredentialFailure(ctx context.Context, auth *Auth, provider, model, accessTokenSHA256 string, failure coreusage.Failure) {
-	publishHomeCredentialFailureWithTarget(ctx, auth, provider, model, accessTokenSHA256, failure, coreusage.UpstreamTarget{})
-}
-
-func publishHomeCredentialFailureWithTarget(ctx context.Context, auth *Auth, provider, model, accessTokenSHA256 string, failure coreusage.Failure, target coreusage.UpstreamTarget) {
+func publishHomeCredentialFailure(ctx context.Context, auth *Auth, provider, model, accessTokenSHA256 string, status int, failureBody string) {
 	if auth == nil {
 		return
 	}
@@ -98,7 +80,6 @@ func publishHomeCredentialFailureWithTarget(ctx context.Context, auth *Auth, pro
 	coreusage.PublishRecord(ctx, coreusage.Record{
 		Provider:          provider,
 		ExecutorType:      homeResultExecutorType,
-		UpstreamTarget:    target,
 		Model:             model,
 		Alias:             alias,
 		APIKey:            coreusage.APIKeyFromContext(ctx),
@@ -108,7 +89,6 @@ func publishHomeCredentialFailureWithTarget(ctx context.Context, auth *Auth, pro
 		ParentSessionID:   clientMeta.ParentSessionID,
 		AuthID:            auth.ID,
 		AuthIndex:         authIndex,
-		AccountID:         auth.ConfiguredAccountID(),
 		AccessTokenSHA256: accessTokenSHA256,
 		AuthType:          auth.AuthKind(),
 		Source:            auth.AuthSourceKind(),
@@ -117,6 +97,9 @@ func publishHomeCredentialFailureWithTarget(ctx context.Context, auth *Auth, pro
 		Generate:          coreusage.GenerateFlag(false),
 		RequestedAt:       time.Now(),
 		Failed:            true,
-		Fail:              failure,
+		Fail: coreusage.Failure{
+			StatusCode: status,
+			Body:       failureBody,
+		},
 	})
 }

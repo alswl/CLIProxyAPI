@@ -4,8 +4,8 @@
 
 ## 前提和步骤
 
-1. 先让 backend/panel 基线满足 `release-policy.json` 的满一个自然月规则，并完成必要安全回补审查；当前选定版本仍被年龄检查阻断。不要删除门槛来试发。
-2. 审查并合并工作流到 fork 默认分支，仓库需要启用 Actions，允许工作流使用声明的 Packages 和 attestations 权限。当前 PR 仍为 Draft，尚未合并。
+1. 先让 backend/panel 基线满足 `release-policy.json` 的满一个自然月规则，并完成必要安全回补审查；当前选定 v8.1.7/v1.29.2 已通过年龄检查。不要删除门槛来试发。
+2. 审查并合并工作流到 fork 默认分支，仓库需要启用 Actions，允许工作流使用声明的 Packages 和 attestations 权限。以已审查合并的提交为发布来源。
 3. GitHub → Actions → `local-supply-release` → Run workflow，选择已审查分支或固定 fork tag，勾选 `publish_image`。核对运行记录中解析出的完整提交 SHA。
 4. 等待 build、publish-image 的两个架构和 publish-index 全部成功。在运行摘要复制完整 digest，核对来源证明后用于部署。GHCR 包的可见性在 Packages 中单独管理；不要假定仓库公开就意味着首次发布的包也公开。
 
@@ -40,4 +40,4 @@ gh workflow run release.yaml --repo alswl/CLIProxyAPI \
 
 工作流 YAML、各 run 块 bash 语法、固定 Actions SHA、静态内容锁和既有 16 项离线单测已检查。新增生产 Dockerfile 的本地 amd64/arm64 组装检查及 arm64 `--help` 检查均通过，见 [组装报告](production-image-assembly.json)；检查使用本机 Go 1.26.11，不等于正式 Go 1.26.12 发布流程已执行。此前 21 项隔离容器行为检查见 [本地验证报告](local-container-verification.md)，未将该结果冒充本次 GHCR 流程的 CI。
 
-GitHub 端实际推送、manifest 合并和 attestation 尚未运行；它们只能在版本门槛满足后通过手动发布验证。本次没有使用真实 OAuth、没有推送镜像、没有部署。
+GitHub 端实际推送、manifest 合并和 attestation 尚未运行；它们需要通过实际手动发布验证。本次没有使用真实 OAuth、没有推送镜像、没有部署。

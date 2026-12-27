@@ -1,5 +1,3 @@
-//go:build !cpa_v2_only
-
 package main
 
 /*
@@ -58,8 +56,8 @@ static void free_host_buffer(void* ptr, size_t len) {
 import "C"
 
 import (
+	"encoding/json"
 	"errors"
-	"github.com/MoeForge/moego/json"
 	"net/http"
 	"time"
 	"unsafe"
@@ -164,7 +162,14 @@ func errorEnvelope(code, message string, httpStatus ...int) []byte {
 	if len(httpStatus) > 0 {
 		status = httpStatus[0]
 	}
-	raw, _ := json.Marshal(envelope{OK: false, Error: &envelopeError{Code: code, Message: message, HTTPStatus: status}})
+	raw, _ := json.Marshal(envelope{
+		OK: false,
+		Error: &envelopeError{
+			Code:       code,
+			Message:    message,
+			HTTPStatus: status,
+		},
+	})
 	return raw
 }
 

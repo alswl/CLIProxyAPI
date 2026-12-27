@@ -30,9 +30,8 @@ func init() {
 		Interactions,
 		ConvertGeminiRequestToInteractions,
 		interfaces.TranslateResponse{
-			Stream:     ConvertInteractionsResponseToGemini,
-			NonStream:  ConvertInteractionsResponseToGeminiNonStream,
-			TokenCount: GeminiTokenCount,
+			Stream:    ConvertInteractionsResponseToGemini,
+			NonStream: ConvertInteractionsResponseToGeminiNonStream,
 		},
 	)
 }

@@ -2,13 +2,10 @@ package pluginhost
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
@@ -156,8 +153,6 @@ func (h *Host) callFromPlugin(ctx context.Context, method string, request []byte
 		return h.callHostModelStreamRead(ctx, request)
 	case pluginabi.MethodHostModelStreamClose:
 		return h.callHostModelStreamClose(ctx, request)
-	case pluginabi.MethodHostModelCatalog:
-		return h.callHostModelCatalog(ctx, request)
 	case pluginabi.MethodHostHTTPDo:
 		return h.callHostHTTPDo(ctx, request)
 	case pluginabi.MethodHostHTTPDoStream:
@@ -173,7 +168,7 @@ func (h *Host) callFromPlugin(ctx context.Context, method string, request []byte
 	case pluginabi.MethodHostStreamEmit:
 		return h.callHostStreamEmit(ctx, request)
 	case pluginabi.MethodHostStreamClose:
-		return h.callHostStreamClose(ctx, request)
+		return h.callHostStreamClose(request)
 	case pluginabi.MethodHostLog:
 		return h.callHostLog(ctx, request)
 	case pluginabi.MethodHostAuthList:
@@ -188,10 +183,6 @@ func (h *Host) callFromPlugin(ctx context.Context, method string, request []byte
 		return h.callHostAuthModels(ctx, request)
 	case pluginabi.MethodHostAffinityLookup:
 		return h.callHostAffinityLookup(ctx, request)
-	case pluginabi.MethodHostContextDone:
-		return h.callHostContextDone(ctx, request)
-	case pluginabi.MethodHostContextWait:
-		return h.callHostContextWait(ctx, request)
 	case pluginabi.MethodHostRoutingResetCooldown:
 		return h.callHostRoutingResetCooldown(ctx, request)
 	default:
@@ -207,19 +198,7 @@ func (h *Host) callbackCallerPluginID(ctx context.Context, callbackID string) st
 }
 
 func (h *Host) callHostHTTPDo(ctx context.Context, request []byte) ([]byte, error) {
-	var req rpcHostHTTPRequest
-	if err := json.Unmarshal(request, &req); err != nil {
-		return nil, fmt.Errorf("decode host http request: %w", err)
-	}
-	out, err := h.handleHostHTTPDo(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostHTTPDo(ctx context.Context, req rpcHostHTTPRequest) (any, error) {
-	httpReq, callbackID, operationID, errDecode := hostHTTPRequest(req)
+	httpReq, callbackID, operationID, errDecode := decodeHostHTTPRequestWithOperationID(request)
 	if errDecode != nil {
 		return nil, errDecode
 	}
@@ -232,7 +211,7 @@ func (h *Host) handleHostHTTPDo(ctx context.Context, req rpcHostHTTPRequest) (an
 	if errDo != nil {
 		return nil, errDo
 	}
-	return resp, nil
+	return marshalRPCResult(resp)
 }
 
 func newStreamContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -240,19 +219,7 @@ func newStreamContext(ctx context.Context) (context.Context, context.CancelFunc)
 }
 
 func (h *Host) callHostHTTPDoStream(ctx context.Context, request []byte) ([]byte, error) {
-	var req rpcHostHTTPRequest
-	if err := json.Unmarshal(request, &req); err != nil {
-		return nil, fmt.Errorf("decode host http request: %w", err)
-	}
-	out, err := h.handleHostHTTPDoStream(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostHTTPDoStream(ctx context.Context, req rpcHostHTTPRequest) (any, error) {
-	httpReq, callbackID, operationID, errDecode := hostHTTPRequest(req)
+	httpReq, callbackID, operationID, errDecode := decodeHostHTTPRequestWithOperationID(request)
 	if errDecode != nil {
 		return nil, errDecode
 	}
@@ -283,10 +250,13 @@ func (h *Host) handleHostHTTPDoStream(ctx context.Context, req rpcHostHTTPReques
 	if streamID == "" {
 		return nil, fmt.Errorf("host http stream bridge is unavailable")
 	}
-	rawResp := rpcHostHTTPStreamResponse{
+	rawResp, errMarshal := marshalRPCResult(rpcHostHTTPStreamResponse{
 		StatusCode: resp.StatusCode,
 		Headers:    httpHeader(resp.Headers),
 		StreamID:   streamID,
+	})
+	if errMarshal != nil {
+		return nil, errMarshal
 	}
 	if operation.entry != nil {
 		cleanupStream := func() {
@@ -305,19 +275,11 @@ func (h *Host) callHostHTTPOperationOpen(ctx context.Context, request []byte) ([
 	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
 		return nil, fmt.Errorf("decode host http operation open request: %w", errUnmarshal)
 	}
-	out, err := h.handleHostHTTPOperationOpen(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostHTTPOperationOpen(ctx context.Context, req rpcHostHTTPOperationOpenRequest) (any, error) {
 	operationID, errOpen := h.openHostHTTPOperation(ctx, req.HostCallbackID)
 	if errOpen != nil {
 		return nil, errOpen
 	}
-	return rpcHostHTTPOperationOpenResponse{OperationID: operationID}, nil
+	return marshalRPCResult(rpcHostHTTPOperationOpenResponse{OperationID: operationID})
 }
 
 func (h *Host) callHostHTTPCancel(ctx context.Context, request []byte) ([]byte, error) {
@@ -325,14 +287,6 @@ func (h *Host) callHostHTTPCancel(ctx context.Context, request []byte) ([]byte, 
 	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
 		return nil, fmt.Errorf("decode host http cancel request: %w", errUnmarshal)
 	}
-	out, err := h.handleHostHTTPCancel(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostHTTPCancel(ctx context.Context, req rpcHostHTTPCancelRequest) (any, error) {
 	operationID := strings.TrimSpace(req.OperationID)
 	if operationID == "" {
 		return nil, fmt.Errorf("host http operation id is required")
@@ -345,7 +299,7 @@ func (h *Host) handleHostHTTPCancel(ctx context.Context, req rpcHostHTTPCancelRe
 		}
 		h.httpOperations.cancel(pluginID, instance, operationID)
 	}
-	return rpcEmptyResponse{}, nil
+	return marshalRPCResult(rpcEmptyResponse{})
 }
 
 func (h *Host) callHostHTTPStreamRead(ctx context.Context, request []byte) ([]byte, error) {
@@ -353,14 +307,6 @@ func (h *Host) callHostHTTPStreamRead(ctx context.Context, request []byte) ([]by
 	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
 		return nil, fmt.Errorf("decode host http stream read request: %w", errUnmarshal)
 	}
-	out, err := h.handleHostHTTPStreamRead(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostHTTPStreamRead(ctx context.Context, req rpcHostHTTPStreamReadRequest) (any, error) {
 	if h == nil || h.httpStreams == nil {
 		return nil, fmt.Errorf("host http stream bridge is unavailable")
 	}
@@ -369,14 +315,14 @@ func (h *Host) handleHostHTTPStreamRead(ctx context.Context, req rpcHostHTTPStre
 		return nil, errRead
 	}
 	resp := rpcHostHTTPStreamReadResponse{
-		Payload: chunk.Payload,
+		Payload: append([]byte(nil), chunk.Payload...),
 		Done:    done,
 	}
 	if chunk.Err != nil {
 		resp.Error = chunk.Err.Error()
 		resp.Done = true
 	}
-	return resp, nil
+	return marshalRPCResult(resp)
 }
 
 func (h *Host) callHostHTTPStreamClose(ctx context.Context, request []byte) ([]byte, error) {
@@ -384,18 +330,10 @@ func (h *Host) callHostHTTPStreamClose(ctx context.Context, request []byte) ([]b
 	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
 		return nil, fmt.Errorf("decode host http stream close request: %w", errUnmarshal)
 	}
-	out, err := h.handleHostHTTPStreamClose(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostHTTPStreamClose(ctx context.Context, req rpcHostHTTPStreamCloseRequest) (any, error) {
 	if h != nil && h.httpStreams != nil {
 		h.httpStreams.close(hostCallbackPluginIDFromContext(ctx), hostCallbackInstanceFromContext(ctx), req.StreamID)
 	}
-	return rpcEmptyResponse{}, nil
+	return marshalRPCResult(rpcEmptyResponse{})
 }
 
 func decodeHostHTTPRequest(raw []byte) (pluginapi.HTTPRequest, error) {
@@ -413,9 +351,6 @@ func decodeHostHTTPRequestWithOperationID(raw []byte) (pluginapi.HTTPRequest, st
 	if errUnmarshal := json.Unmarshal(raw, &req); errUnmarshal != nil {
 		return pluginapi.HTTPRequest{}, "", "", fmt.Errorf("decode host http request: %w", errUnmarshal)
 	}
-	return hostHTTPRequest(req)
-}
-func hostHTTPRequest(req rpcHostHTTPRequest) (pluginapi.HTTPRequest, string, string, error) {
 	if req.Request != nil {
 		wireProfile := req.Request.WireProfile
 		if wireProfile == nil {
@@ -425,7 +360,7 @@ func hostHTTPRequest(req rpcHostHTTPRequest) (pluginapi.HTTPRequest, string, str
 			Method:      req.Request.Method,
 			URL:         req.Request.URL,
 			Headers:     map[string][]string(req.Request.Headers),
-			Body:        req.Request.Body,
+			Body:        append([]byte(nil), req.Request.Body...),
 			WireProfile: cloneWireProfile(wireProfile),
 		}, req.HostCallbackID, strings.TrimSpace(req.OperationID), nil
 	}
@@ -433,7 +368,7 @@ func hostHTTPRequest(req rpcHostHTTPRequest) (pluginapi.HTTPRequest, string, str
 		Method:      req.Method,
 		URL:         req.URL,
 		Headers:     map[string][]string(req.Headers),
-		Body:        req.Body,
+		Body:        append([]byte(nil), req.Body...),
 		WireProfile: cloneWireProfile(req.WireProfile),
 	}, req.HostCallbackID, strings.TrimSpace(req.OperationID), nil
 }
@@ -452,42 +387,21 @@ func (h *Host) callHostStreamEmit(ctx context.Context, request []byte) ([]byte, 
 	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
 		return nil, fmt.Errorf("decode stream emit request: %w", errUnmarshal)
 	}
-	out, err := h.handleHostStreamEmit(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostStreamEmit(ctx context.Context, req rpcStreamEmitRequest) (any, error) {
-	chunk := pluginapi.ExecutorStreamChunk{
-		Payload:           req.Payload,
-		UsageMeasurements: clonePluginUsageMeasurements(req.UsageMeasurements),
-	}
+	chunk := pluginapi.ExecutorStreamChunk{Payload: append([]byte(nil), req.Payload...)}
 	chunk.Err = rpcStreamError(req.Error, req.ErrorDetail)
-	if errEmit := h.streams.emitForCaller(ctx, hostCallbackPluginIDFromContext(ctx), hostCallbackInstanceFromContext(ctx), req.StreamID, chunk); errEmit != nil {
+	if errEmit := h.streams.emit(ctx, req.StreamID, chunk); errEmit != nil {
 		return nil, errEmit
 	}
-	return rpcEmptyResponse{}, nil
+	return marshalRPCResult(rpcEmptyResponse{})
 }
 
-func (h *Host) callHostStreamClose(ctx context.Context, request []byte) ([]byte, error) {
+func (h *Host) callHostStreamClose(request []byte) ([]byte, error) {
 	var req rpcStreamCloseRequest
 	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
 		return nil, fmt.Errorf("decode stream close request: %w", errUnmarshal)
 	}
-	out, err := h.handleHostStreamClose(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostStreamClose(ctx context.Context, req rpcStreamCloseRequest) (any, error) {
-	if errClose := h.streams.closeForCaller(hostCallbackPluginIDFromContext(ctx), hostCallbackInstanceFromContext(ctx), req.StreamID, rpcStreamError(req.Error, req.ErrorDetail), req.UsageMeasurements); errClose != nil {
-		return nil, errClose
-	}
-	return rpcEmptyResponse{}, nil
+	h.streams.closeWithError(req.StreamID, rpcStreamError(req.Error, req.ErrorDetail))
+	return marshalRPCResult(rpcEmptyResponse{})
 }
 
 func (h *Host) callHostModelExecute(ctx context.Context, request []byte) ([]byte, error) {
@@ -495,14 +409,6 @@ func (h *Host) callHostModelExecute(ctx context.Context, request []byte) ([]byte
 	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
 		return nil, fmt.Errorf("decode host model execution request: %w", errUnmarshal)
 	}
-	out, err := h.handleHostModelExecute(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostModelExecute(ctx context.Context, req rpcHostModelExecutionRequest) (any, error) {
 	if req.Stream {
 		return nil, fmt.Errorf("host.model.execute requires stream=false")
 	}
@@ -519,11 +425,11 @@ func (h *Host) handleHostModelExecute(ctx context.Context, req rpcHostModelExecu
 	if errMsg != nil {
 		return nil, modelExecutionError(errMsg)
 	}
-	return pluginapi.HostModelExecutionResponse{
+	return marshalRPCResult(pluginapi.HostModelExecutionResponse{
 		StatusCode: resp.StatusCode,
 		Headers:    cloneHeader(resp.Headers),
-		Body:       resp.Body,
-	}, nil
+		Body:       append([]byte(nil), resp.Body...),
+	})
 }
 
 func modelExecutionRequestFromPlugin(req pluginapi.HostModelExecutionRequest, skipPluginID string) handlers.ModelExecutionRequest {
@@ -532,7 +438,7 @@ func modelExecutionRequestFromPlugin(req pluginapi.HostModelExecutionRequest, sk
 		ExitProtocol:            req.ExitProtocol,
 		Model:                   req.Model,
 		Stream:                  req.Stream,
-		Body:                    req.Body,
+		Body:                    append([]byte(nil), req.Body...),
 		Headers:                 cloneHeader(req.Headers),
 		Query:                   cloneValues(req.Query),
 		Alt:                     req.Alt,
@@ -604,14 +510,6 @@ func (h *Host) callHostLog(ctx context.Context, request []byte) ([]byte, error) 
 	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
 		return nil, fmt.Errorf("decode host log request: %w", errUnmarshal)
 	}
-	out, err := h.handleHostLog(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostLog(ctx context.Context, req rpcHostLogRequest) (any, error) {
 	ctx = h.resolveCallbackContext(req.HostCallbackID, ctx)
 	message := strings.TrimSpace(req.Message)
 	if message == "" {
@@ -640,172 +538,5 @@ func (h *Host) handleHostLog(ctx context.Context, req rpcHostLogRequest) (any, e
 	default:
 		entry.Debug(message)
 	}
-	return rpcEmptyResponse{}, nil
-}
-
-func contextDoneReason(err error) string {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "canceled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "deadline_exceeded"
-	default:
-		return "done"
-	}
-}
-
-func (h *Host) resolveOwnedCallbackContext(ctx context.Context, callbackID string) (context.Context, <-chan struct{}, bool, error) {
-	callbackID = strings.TrimSpace(callbackID)
-	if callbackID == "" {
-		return nil, nil, false, fmt.Errorf("host_callback_id is required")
-	}
-	targetCtx, callbackPluginID, callbackInstance, closedCh, exists := h.lookupCallbackContextWithClosed(callbackID)
-	if !exists {
-		return nil, nil, false, nil
-	}
-	callerPluginID := hostCallbackPluginIDFromContext(ctx)
-	if callerPluginID != "" && callbackPluginID != callerPluginID {
-		return nil, nil, false, fmt.Errorf("host callback ID does not belong to the calling plugin")
-	}
-	callerInstance := hostCallbackInstanceFromContext(ctx)
-	if callerInstance != callbackInstance && (callerInstance != nil || callbackInstance != nil) {
-		return nil, nil, false, fmt.Errorf("host callback ID does not belong to the calling plugin instance")
-	}
-	return targetCtx, closedCh, true, nil
-}
-
-func (h *Host) callHostContextDone(ctx context.Context, request []byte) ([]byte, error) {
-	var req pluginapi.HostContextDoneRequest
-	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
-		return nil, fmt.Errorf("decode host context done request: %w", errUnmarshal)
-	}
-	out, err := h.handleHostContextDone(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostContextDone(ctx context.Context, req pluginapi.HostContextDoneRequest) (any, error) {
-	targetCtx, _, exists, errResolve := h.resolveOwnedCallbackContext(ctx, req.HostCallbackID)
-	if errResolve != nil {
-		return nil, errResolve
-	}
-	if !exists {
-		return pluginapi.HostContextDoneResponse{
-			Done:   true,
-			Reason: "closed",
-			Error:  "host callback context is closed",
-		}, nil
-	}
-	if errCtx := targetCtx.Err(); errCtx != nil {
-		return pluginapi.HostContextDoneResponse{
-			Done:   true,
-			Reason: contextDoneReason(errCtx),
-			Error:  errCtx.Error(),
-		}, nil
-	}
-	return pluginapi.HostContextDoneResponse{Done: false}, nil
-}
-
-func (h *Host) callHostContextWait(ctx context.Context, request []byte) ([]byte, error) {
-	var req pluginapi.HostContextWaitRequest
-	if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
-		return nil, fmt.Errorf("decode host context wait request: %w", errUnmarshal)
-	}
-	out, err := h.handleHostContextWait(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return marshalRPCResult(out)
-}
-
-func (h *Host) handleHostContextWait(ctx context.Context, req pluginapi.HostContextWaitRequest) (any, error) {
-	if req.TimeoutMS < 0 {
-		return nil, fmt.Errorf("timeout_ms must be non-negative")
-	}
-	targetCtx, closedCh, exists, errResolve := h.resolveOwnedCallbackContext(ctx, req.HostCallbackID)
-	if errResolve != nil {
-		return nil, errResolve
-	}
-	if !exists {
-		return pluginapi.HostContextWaitResponse{
-			Done:   true,
-			Reason: "closed",
-			Error:  "host callback context is closed",
-		}, nil
-	}
-	if errCtx := targetCtx.Err(); errCtx != nil {
-		return pluginapi.HostContextWaitResponse{
-			Done:   true,
-			Reason: contextDoneReason(errCtx),
-			Error:  errCtx.Error(),
-		}, nil
-	}
-
-	var callerDone <-chan struct{}
-	if ctx != nil {
-		callerDone = ctx.Done()
-	}
-	var timer *time.Timer
-	var timerCh <-chan time.Time
-	if req.TimeoutMS > 0 {
-		maxTimeoutMS := int64(math.MaxInt64 / int64(time.Millisecond))
-		timeoutMS := req.TimeoutMS
-		if timeoutMS > maxTimeoutMS {
-			timeoutMS = maxTimeoutMS
-		}
-		timer = time.NewTimer(time.Duration(timeoutMS) * time.Millisecond)
-		defer timer.Stop()
-		timerCh = timer.C
-	}
-
-	select {
-	case <-targetCtx.Done():
-		errCtx := targetCtx.Err()
-		return pluginapi.HostContextWaitResponse{
-			Done:   true,
-			Reason: contextDoneReason(errCtx),
-			Error:  errCtx.Error(),
-		}, nil
-	case <-closedCh:
-		if errCtx := targetCtx.Err(); errCtx != nil {
-			return pluginapi.HostContextWaitResponse{
-				Done:   true,
-				Reason: contextDoneReason(errCtx),
-				Error:  errCtx.Error(),
-			}, nil
-		}
-		return pluginapi.HostContextWaitResponse{
-			Done:   true,
-			Reason: "closed",
-			Error:  "host callback context is closed",
-		}, nil
-	case <-callerDone:
-		if errCtx := targetCtx.Err(); errCtx != nil {
-			return pluginapi.HostContextWaitResponse{
-				Done:   true,
-				Reason: contextDoneReason(errCtx),
-				Error:  errCtx.Error(),
-			}, nil
-		}
-		errCaller := ctx.Err()
-		return pluginapi.HostContextWaitResponse{
-			Done:   true,
-			Reason: contextDoneReason(errCaller),
-			Error:  errCaller.Error(),
-		}, nil
-	case <-timerCh:
-		if errCtx := targetCtx.Err(); errCtx != nil {
-			return pluginapi.HostContextWaitResponse{
-				Done:   true,
-				Reason: contextDoneReason(errCtx),
-				Error:  errCtx.Error(),
-			}, nil
-		}
-		return pluginapi.HostContextWaitResponse{
-			Done:     false,
-			TimedOut: true,
-		}, nil
-	}
+	return marshalRPCResult(rpcEmptyResponse{})
 }

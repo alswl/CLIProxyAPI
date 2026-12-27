@@ -155,7 +155,7 @@ func homeAPIKeyModelOptions(auth *Auth, model, routeModel string) (internalconfi
 		return empty, true
 	}
 	baseModel := strings.TrimSpace(thinking.ParseSuffix(requested).ModelName)
-	_, routeCandidates := modelAliasLookupCandidates(RewriteModelForAuth(strings.TrimSpace(routeModel), auth))
+	_, routeCandidates := modelAliasLookupCandidates(rewriteModelForAuth(strings.TrimSpace(routeModel), auth))
 	for _, route := range routeCandidates {
 		for _, candidate := range []string{requested, baseModel} {
 			for _, configured := range models {
@@ -263,8 +263,17 @@ func lookupCodexOAuthModelCapability(auth *Auth, upstreamModel string) (*registr
 	if auth == nil || auth.AuthKind() != AuthKindOAuth || !strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
 		return nil, false
 	}
-	models := CodexModelsForPlan(auth.Attributes["plan_type"],
-		registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
+	var models []*registry.ModelInfo
+	switch strings.ToLower(strings.TrimSpace(auth.Attributes["plan_type"])) {
+	case "plus":
+		models = registry.GetCodexPlusModels()
+	case "team", "business", "go":
+		models = registry.GetCodexTeamModels()
+	case "free":
+		models = registry.GetCodexFreeModels()
+	default:
+		models = registry.GetCodexProModels()
+	}
 	selected := strings.TrimSpace(thinking.ParseSuffix(strings.TrimSpace(upstreamModel)).ModelName)
 	for _, model := range models {
 		if model != nil && strings.EqualFold(model.ID, selected) {
@@ -326,7 +335,7 @@ func lookupAPIKeyModelCapability(routing *apiKeyModelRoutingSnapshot, auth *Auth
 	if len(byRoute) == 0 {
 		return nil, false
 	}
-	requestedModel := RewriteModelForAuth(strings.TrimSpace(routeModel), auth)
+	requestedModel := rewriteModelForAuth(strings.TrimSpace(routeModel), auth)
 	_, candidates := modelAliasLookupCandidates(requestedModel)
 	routes := make([]apiKeyModelCapabilityRoute, 0)
 	for _, candidate := range candidates {

@@ -21,8 +21,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const defaultUsageDrainTimeout = 5 * time.Second
-
 // Run starts the service and blocks until the context is cancelled or the server stops.
 // It initializes all components including authentication, file watching, HTTP server,
 // and starts processing requests. The method blocks until the context is cancelled.
@@ -60,7 +58,7 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 	s.startModelCatalogUpdaters(ctx)
 
-	s.usageMgr().Start(ctx)
+	usage.StartDefault(ctx)
 	cfg := s.currentConfig()
 	homeEnabled := cfg != nil && cfg.Home.Enabled
 	if homeEnabled {
@@ -265,28 +263,11 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	var refreshErr error
-	if s.coreManager != nil {
-		s.shutdownRefreshWaiters.Add(1)
-		errStopRefresh := s.coreManager.StopAutoRefreshContext(ctx)
-		if errStopRefresh != nil {
-			log.Errorf("failed to stop auth auto-refresh: %v", errStopRefresh)
-			refreshErr = errStopRefresh
-			if s.shutdownRefreshWaiters.Add(-1) > 0 || !s.shutdownCleanupStarted.CompareAndSwap(false, true) {
-				return refreshErr
-			}
-		} else {
-			s.shutdownRefreshWaiters.Add(-1)
-		}
-	}
-
 	var shutdownErr error
 	s.shutdownOnce.Do(func() {
-		s.shutdownCleanupStarted.Store(true)
+		if ctx == nil {
+			ctx = context.Background()
+		}
 
 		s.homeMu.Lock()
 		runCancel := s.runCancel
@@ -360,10 +341,13 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		if watcherCancel != nil {
 			watcherCancel()
 		}
+		if s.coreManager != nil {
+			s.coreManager.StopAutoRefresh()
+		}
 		if watcher := s.currentWatcher(); watcher != nil {
 			if err := watcher.Stop(); err != nil {
 				log.Errorf("failed to stop file watcher: %v", err)
-				shutdownErr = errors.Join(shutdownErr, err)
+				shutdownErr = err
 			}
 		}
 		if s.wsGateway != nil {
@@ -404,35 +388,19 @@ func (s *Service) Shutdown(ctx context.Context) error {
 			}
 		}
 
-		usageDrained := s.stopAndDrainUsage(ctx)
-
 		if s.pluginHost != nil {
 			sdktranslator.SetPluginHooks(nil)
 			sdkAuth.RegisterPluginAuthParser(nil)
 			if watcher := s.currentWatcher(); watcher != nil {
 				watcher.SetPluginAuthParser(nil)
 			}
-			if usageDrained {
-				s.pluginHost.ApplyConfig(ctx, &config.Config{})
-				s.pluginHost.RegisterModels(ctx, registry.GetGlobalRegistry())
-				s.registerAvailableExecutors(ctx, executorRegistrationOptions{
-					includePlugins: true,
-				})
-				s.pluginHost.RegisterFrontendAuthProviders()
-				s.pluginHost.ShutdownAllContext(ctx)
-			} else {
-				// Usage drain exhausted its budget while a consumer call or replay was
-				// still active. Detach plugins immediately so Shutdown does not wait
-				// indefinitely on the same stuck call under an unbounded caller ctx.
-				detachCtx, cancelDetach := context.WithCancel(ctx)
-				cancelDetach()
-				s.pluginHost.ShutdownAllContext(detachCtx)
-				s.pluginHost.RegisterModels(ctx, registry.GetGlobalRegistry())
-				s.registerAvailableExecutors(ctx, executorRegistrationOptions{
-					includePlugins: true,
-				})
-				s.pluginHost.RegisterFrontendAuthProviders()
-			}
+			s.pluginHost.ApplyConfig(ctx, &config.Config{})
+			s.pluginHost.RegisterModels(ctx, registry.GetGlobalRegistry())
+			s.registerAvailableExecutors(ctx, executorRegistrationOptions{
+				includePlugins: true,
+			})
+			s.pluginHost.RegisterFrontendAuthProviders()
+			s.pluginHost.ShutdownAllContext(ctx)
 			if s.accessManager != nil {
 				s.accessManager.SetProviders(sdkaccess.RegisteredProviders())
 			}
@@ -445,59 +413,10 @@ func (s *Service) Shutdown(ctx context.Context) error {
 			}
 		}
 
-		s.shutdownAntigravitySnapshotTracking()
 		helps.RetireProxyPoolPublisher(s.proxyPoolPublisher)
+		usage.StopDefault()
 	})
-	return errors.Join(refreshErr, shutdownErr)
-}
-
-func (s *Service) usageMgr() *usage.Manager {
-	if s != nil && s.usageManager != nil {
-		return s.usageManager
-	}
-	return usage.DefaultManager()
-}
-
-func (s *Service) stopAndDrainUsage(ctx context.Context) bool {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	mgr := s.usageMgr()
-	mgr.Stop()
-	done := mgr.Done()
-	if s != nil && s.usageDrainWaitHook != nil {
-		s.usageDrainWaitHook()
-	}
-
-	select {
-	case <-done:
-		if s == nil || s.pluginHost == nil || !s.pluginHost.HasPendingUsage() {
-			return true
-		}
-	default:
-	}
-
-	timeout := defaultUsageDrainTimeout
-	if s != nil && s.usageDrainTimeout > 0 {
-		timeout = s.usageDrainTimeout
-	}
-	drainCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	select {
-	case <-done:
-	case <-drainCtx.Done():
-		log.Warnf("usage queue drain did not complete before shutdown deadline: %v", drainCtx.Err())
-		return false
-	}
-
-	if s != nil && s.pluginHost != nil {
-		if !s.pluginHost.DrainUsageContext(drainCtx) {
-			log.Warnf("plugin usage replay drain did not complete before shutdown deadline: %v", drainCtx.Err())
-			return false
-		}
-	}
-	return true
+	return shutdownErr
 }
 
 func (s *Service) ensureAuthDir() error {
@@ -525,18 +444,17 @@ func (s *Service) ensureAuthDir() error {
 
 // startModelCatalogUpdaters applies the same catalog policy for SDK and CLI users.
 func (s *Service) startModelCatalogUpdaters(ctx context.Context) {
-	// Gateway services never use remote catalog defaults in this fork.
 	registry.SetLocalModelCatalogs(true)
 	s.cfgMu.RLock()
 	cfg := s.cfg
 	s.cfgMu.RUnlock()
 	if cfg != nil {
-		registry.StartModelCatalogUpdatersWithProxyProvider(ctx, cfg.Models, cfg.Home.Enabled, s.currentProxyURL)
+		registry.StartModelCatalogUpdaters(ctx, cfg.Models, cfg.Home.Enabled)
 	}
 	// Client versions remain at their reviewed, compiled-in fallback values.
 }
 
-func (s *Service) currentProxyURL() string {
+func (s *Service) antigravityVersionProxyURL() string {
 	cfg := s.currentConfig()
 	if cfg == nil {
 		return ""

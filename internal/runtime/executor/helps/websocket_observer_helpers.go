@@ -14,12 +14,11 @@ func EmitWebSocketResponseEvent(ctx context.Context, opts cliproxyexecutor.Optio
 	if opts.WebSocketResponseObserver == nil || len(payload) == 0 {
 		return
 	}
-	var authID, authLabel, authType, accountID string
+	var authID, authLabel, authType string
 	if auth != nil {
 		authID = auth.ID
 		authLabel = auth.Label
 		authType, _ = auth.AccountInfo()
-		accountID = auth.ConfiguredAccountID()
 	}
 	eventType := strings.Clone(ojson.GetBytesNoCopy(payload, "type").String())
 	var requestID string
@@ -43,7 +42,6 @@ func EmitWebSocketResponseEvent(ctx context.Context, opts cliproxyexecutor.Optio
 		AuthID:         authID,
 		AuthLabel:      authLabel,
 		AuthType:       authType,
-		AccountID:      accountID,
 		EventType:      eventType,
 		Payload:        payload,
 		Metadata:       opts.Metadata,

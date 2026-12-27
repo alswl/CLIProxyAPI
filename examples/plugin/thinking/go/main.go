@@ -1,5 +1,3 @@
-//go:build !cpa_v2_only
-
 package main
 
 /*
@@ -58,8 +56,7 @@ static void free_host_buffer(void* ptr, size_t len) {
 import "C"
 
 import (
-	"errors"
-	"github.com/MoeForge/moego/json"
+	"encoding/json"
 	"net/http"
 	"time"
 	"unsafe"
@@ -74,9 +71,8 @@ type envelope struct {
 }
 
 type envelopeError struct {
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	HTTPStatus int    `json:"http_status,omitempty"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 func main() {}
@@ -106,13 +102,7 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	}
 	raw, errHandle := handleMethod(C.GoString(method))
 	if errHandle != nil {
-		status := 0
-		type statusCoder interface{ StatusCode() int }
-		var sc statusCoder
-		if errors.As(errHandle, &sc) && sc != nil {
-			status = sc.StatusCode()
-		}
-		writeResponse(response, errorEnvelope("plugin_error", errHandle.Error(), status))
+		writeResponse(response, errorEnvelope("plugin_error", errHandle.Error()))
 		return 1
 	}
 	writeResponse(response, raw)
@@ -153,12 +143,8 @@ func okEnvelopeJSON(result string) ([]byte, error) {
 	return json.Marshal(envelope{OK: true, Result: json.RawMessage(result)})
 }
 
-func errorEnvelope(code, message string, httpStatus ...int) []byte {
-	status := 0
-	if len(httpStatus) > 0 {
-		status = httpStatus[0]
-	}
-	raw, _ := json.Marshal(envelope{OK: false, Error: &envelopeError{Code: code, Message: message, HTTPStatus: status}})
+func errorEnvelope(code, message string) []byte {
+	raw, _ := json.Marshal(envelope{OK: false, Error: &envelopeError{Code: code, Message: message}})
 	return raw
 }
 

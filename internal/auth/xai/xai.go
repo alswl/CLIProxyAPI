@@ -65,13 +65,7 @@ func ValidateOAuthEndpoint(rawURL string, field string) (string, error) {
 }
 
 // Discover resolves xAI OAuth endpoints through OIDC discovery.
-func (a *XAIAuth) Discover(ctx context.Context) (*Discovery, error) { return a.discover(ctx, false) }
-
-// DiscoverBrowser selects and validates the endpoint for an authorization-code login.
-func (a *XAIAuth) DiscoverBrowser(ctx context.Context) (*Discovery, error) {
-	return a.discover(ctx, true)
-}
-func (a *XAIAuth) discover(ctx context.Context, browser bool) (*Discovery, error) {
+func (a *XAIAuth) Discover(ctx context.Context) (*Discovery, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -96,23 +90,25 @@ func (a *XAIAuth) discover(ctx context.Context, browser bool) (*Discovery, error
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("xai discovery failed with status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	var payload Discovery
+	var payload struct {
+		DeviceAuthorizationEndpoint string `json:"device_authorization_endpoint"`
+		TokenEndpoint               string `json:"token_endpoint"`
+	}
 	if err = json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("xai discovery: parse response: %w", err)
 	}
-	if browser {
-		payload.AuthorizationEndpoint, err = ValidateOAuthEndpoint(payload.AuthorizationEndpoint, "authorization_endpoint")
-	} else {
-		payload.DeviceAuthorizationEndpoint, err = ValidateOAuthEndpoint(payload.DeviceAuthorizationEndpoint, "device_authorization_endpoint")
-	}
+	deviceAuthorizationEndpoint, err := ValidateOAuthEndpoint(payload.DeviceAuthorizationEndpoint, "device_authorization_endpoint")
 	if err != nil {
 		return nil, err
 	}
-	payload.TokenEndpoint, err = ValidateOAuthEndpoint(payload.TokenEndpoint, "token_endpoint")
+	tokenEndpoint, err := ValidateOAuthEndpoint(payload.TokenEndpoint, "token_endpoint")
 	if err != nil {
 		return nil, err
 	}
-	return &payload, nil
+	return &Discovery{
+		DeviceAuthorizationEndpoint: deviceAuthorizationEndpoint,
+		TokenEndpoint:               tokenEndpoint,
+	}, nil
 }
 
 // StartDeviceFlow requests a device code from xAI.
@@ -495,23 +491,4 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// SetHTTPClient supplies a host-owned credential acquisition client.
-func (a *XAIAuth) SetHTTPClient(client *http.Client) { a.httpClient = client }
-
-// ExchangeBrowserCode shares the validated token exchange and decoder with the device flow.
-func (a *XAIAuth) ExchangeBrowserCode(ctx context.Context, code, redirect, verifier, tokenEndpoint string) (*AuthBundle, error) {
-	if strings.TrimSpace(code) == "" || strings.TrimSpace(redirect) == "" || strings.TrimSpace(verifier) == "" {
-		return nil, fmt.Errorf("incomplete xAI authorization code exchange")
-	}
-	endpoint, err := ValidateOAuthEndpoint(tokenEndpoint, "token_endpoint")
-	if err != nil {
-		return nil, err
-	}
-	td, err := a.postTokenForm(ctx, endpoint, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirect}, "client_id": {ClientID}, "code_verifier": {verifier}})
-	if err != nil {
-		return nil, err
-	}
-	return &AuthBundle{TokenData: *td, LastRefresh: time.Now().UTC().Format(time.RFC3339), BaseURL: DefaultAPIBaseURL, RedirectURI: redirect, TokenEndpoint: endpoint}, nil
 }

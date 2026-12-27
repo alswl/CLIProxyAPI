@@ -10,7 +10,6 @@ import (
 	"time"
 
 	homekv "github.com/router-for-me/CLIProxyAPI/v8/internal/home"
-	internalsignature "github.com/router-for-me/CLIProxyAPI/v8/internal/signature"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -21,9 +20,8 @@ type SignatureEntry struct {
 }
 
 const (
-	// SignatureCacheTTL is the default lifetime for cached thought signatures
-	// and Antigravity thought-signature ownership leases.
-	SignatureCacheTTL = 7 * 24 * time.Hour
+	// SignatureCacheTTL is how long signatures are valid
+	SignatureCacheTTL = 3 * time.Hour
 
 	// SignatureTextHashLen is the length of the hash key (16 hex chars = 64-bit key space)
 	SignatureTextHashLen = 16
@@ -54,11 +52,6 @@ func WithSignatureCacheScope(ctx context.Context, scope string) context.Context 
 		scope: strings.TrimSpace(scope),
 		bound: true,
 	})
-}
-
-// SignatureCacheScope returns the bound upstream credential signature scope on ctx.
-func SignatureCacheScope(ctx context.Context) (string, bool) {
-	return signatureCacheScope(ctx)
 }
 
 func signatureCacheScope(ctx context.Context) (string, bool) {
@@ -144,9 +137,8 @@ func purgeExpiredCaches() {
 		sc := value.(*groupCache)
 		sc.mu.Lock()
 		// Remove expired entries
-		ttl := ThoughtSignatureTTL()
 		for k, entry := range sc.entries {
-			if now.Sub(entry.Timestamp) > ttl {
+			if now.Sub(entry.Timestamp) > SignatureCacheTTL {
 				delete(sc.entries, k)
 			}
 		}
@@ -190,7 +182,7 @@ func CacheSignatureBestEffort(ctx context.Context, modelName, text, signature st
 			log.Errorf("home kv best-effort signature set failed prefix=cpa:signature:*: %v", errClient)
 			return false
 		}
-		written, errSet := client.KVSet(ctx, signatureKVKeyScoped(modelName, scope, text), []byte(signature), homekv.KVSetOptions{EX: ThoughtSignatureTTL()})
+		written, errSet := client.KVSet(ctx, signatureKVKeyScoped(modelName, scope, text), []byte(signature), homekv.KVSetOptions{EX: SignatureCacheTTL})
 		if errSet != nil {
 			log.Errorf("home kv best-effort signature set failed prefix=cpa:signature:*: %v", errSet)
 			return false
@@ -263,7 +255,7 @@ func getCachedSignatureRequired(ctx context.Context, modelName, text string, all
 			}
 			return "", nil
 		}
-		if _, errExpire := client.KVExpire(ctx, key, ThoughtSignatureTTL()); errExpire != nil {
+		if _, errExpire := client.KVExpire(ctx, key, SignatureCacheTTL); errExpire != nil {
 			return "", errExpire
 		}
 		return string(raw), nil
@@ -291,7 +283,7 @@ func getCachedSignatureRequired(ctx context.Context, modelName, text string, all
 		}
 		return "", nil
 	}
-	if now.Sub(entry.Timestamp) > ThoughtSignatureTTL() {
+	if now.Sub(entry.Timestamp) > SignatureCacheTTL {
 		delete(sc.entries, textHash)
 		sc.mu.Unlock()
 		if modelGroup == "gemini" {
@@ -365,20 +357,16 @@ func HasValidSignature(modelName, signature string) bool {
 	return (signature != "" && len(signature) >= MinValidSignatureLen) || (signature == "skip_thought_signature_validator" && GetModelGroup(modelName) == "gemini")
 }
 
-// GetModelGroup resolves the signature cache family for modelName via
-// signature.SignatureProviderFromModelName so cache bucketing stays strictly
-// aligned with provider compatibility classification.
 func GetModelGroup(modelName string) string {
-	switch internalsignature.SignatureProviderFromModelName(modelName) {
-	case internalsignature.SignatureProviderClaude:
-		return "claude"
-	case internalsignature.SignatureProviderGemini:
-		return "gemini"
-	case internalsignature.SignatureProviderGPT:
+	normalized := strings.ToLower(strings.TrimSpace(modelName))
+	if strings.Contains(normalized, "gpt") {
 		return "gpt"
-	default:
-		return modelName
+	} else if strings.Contains(normalized, "claude") {
+		return "claude"
+	} else if strings.Contains(normalized, "gemini") {
+		return "gemini"
 	}
+	return modelName
 }
 
 func signatureKVKey(modelName, text string) string {
@@ -396,38 +384,10 @@ func signatureKVKeyScoped(modelName, scope, text string) string {
 
 var signatureCacheEnabled atomic.Bool
 var signatureBypassStrictMode atomic.Bool
-var thoughtSignatureTTL atomic.Int64
 
 func init() {
 	signatureCacheEnabled.Store(true)
 	signatureBypassStrictMode.Store(false)
-	thoughtSignatureTTL.Store(int64(SignatureCacheTTL))
-}
-
-// SetThoughtSignatureTTL configures the global TTL for cached thought signatures
-// and Antigravity thought-signature ownership leases. Non-positive values reset
-// the TTL to SignatureCacheTTL, and sub-second durations are rounded up to whole
-// seconds so in-memory, bbolt EX, and Home KV backends enforce identical lifetimes.
-func SetThoughtSignatureTTL(ttl time.Duration) {
-	if ttl <= 0 {
-		ttl = SignatureCacheTTL
-	} else if rem := ttl % time.Second; rem != 0 {
-		ttl += time.Second - rem
-	}
-	previous := time.Duration(thoughtSignatureTTL.Swap(int64(ttl)))
-	if previous == ttl {
-		return
-	}
-	log.Debugf("thought signature cache TTL updated: %s -> %s", previous, ttl)
-}
-
-// ThoughtSignatureTTL returns the active global TTL for cached thought signatures
-// and Antigravity thought-signature ownership leases.
-func ThoughtSignatureTTL() time.Duration {
-	if ttl := time.Duration(thoughtSignatureTTL.Load()); ttl > 0 {
-		return ttl
-	}
-	return SignatureCacheTTL
 }
 
 // SetSignatureCacheEnabled switches Antigravity signature handling between cache mode and bypass mode.

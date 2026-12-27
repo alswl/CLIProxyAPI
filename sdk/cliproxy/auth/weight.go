@@ -3,7 +3,6 @@ package auth
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/credentialweight"
 )
@@ -47,20 +46,4 @@ func ApplyAuthWeightMetadata(auth *Auth, metadata map[string]any) error {
 	}
 	auth.Attributes[AttributeWeight] = strconv.FormatInt(weight, 10)
 	return nil
-}
-
-// RoutingWeight returns the effective weight and whether a valid explicit
-// override was present. An invalid legacy override stays out of weighted pools.
-func (a *Auth) RoutingWeight() (int64, bool) {
-	if a != nil {
-		if raw := strings.TrimSpace(a.Attributes[AttributeWeight]); raw != "" {
-			weight, err := credentialweight.ParseString(raw)
-			return weight, err == nil
-		}
-		if raw, ok := a.Metadata[AttributeWeight]; ok {
-			weight, err := credentialweight.ParseValue(raw)
-			return weight, err == nil
-		}
-	}
-	return credentialweight.Default, false
 }

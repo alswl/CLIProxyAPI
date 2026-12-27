@@ -1,0 +1,42 @@
+{
+  "revision": "47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e-local-hardening",
+  "image": "cliproxyapi:verify-47f18e4d82bd",
+  "mock_image": "cliproxyapi-mock:verify-47f18e4d82bd",
+  "context": "colima-cliproxy-verify",
+  "release_approved": false,
+  "checks": [
+    "default startup and health",
+    "missing device key rejected",
+    "wrong device key rejected",
+    "valid device key accepted",
+    "panel omitted from config is disabled",
+    "management key omitted disables API",
+    "embedded panel exact bytes without asset directory",
+    "unauthenticated management rejected",
+    "synthetic management key accepted",
+    "remote supplier route disabled /v8/management/server/latest-version",
+    "remote supplier route disabled /v8/management/plugins/store",
+    "remote supplier route disabled /v0/management/latest-version",
+    "remote supplier route disabled /v0/management/plugin-store",
+    "Responses non-streaming through mock upstream",
+    "Responses delta arrives before upstream completion",
+    "Responses stream completes",
+    "request body limit enforced",
+    "only expected mock requests, no captured supplier traffic",
+    "unprivileged read-only container without host bind mounts",
+    "internal network denies external routing",
+    "remote catalog configuration refuses startup"
+  ],
+  "go_version": "go version go1.26.11 darwin/arm64",
+  "binary_sha256": "3760dc19195b8700531e4fbbaa1ea164e276e0bc3c0c3e63b3b56183e5391702",
+  "ca_bundle_sha256": "a386d6cea5dc81a00217d48873a56c843511e05c60c203465aab85df34565bd5",
+  "image_id": "sha256:95c629e6e6e050f1aa298d74fac61e143e2bbe16c8fdbac167d5b840906e26a6",
+  "mock_stats": {
+    "requests": 2,
+    "unexpected": 0,
+    "auth_failures": 0
+  },
+  "container_stats": "{\"BlockIO\":\"0B / 0B\",\"CPUPerc\":\"0.05%\",\"Container\":\"cliproxy-panel-6566a83f\",\"ID\":\"ac0a7acbd5a2\",\"MemPerc\":\"7.36%\",\"MemUsage\":\"16.48MiB / 224MiB\",\"Name\":\"cliproxy-panel-6566a83f\",\"NetIO\":\"14.8kB / 4.03MB\",\"PIDs\":\"7\"}",
+  "invalid_config_exit_code": 1,
+  "passed": true
+}
