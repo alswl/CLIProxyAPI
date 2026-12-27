@@ -5,24 +5,13 @@
     "backend": "router-for-me/CLIProxyAPI",
     "panel": "router-for-me/Cli-Proxy-API-Management-Center"
   },
-  "security_cherry_picks": [
-    {
-      "upstream_repository": "router-for-me/CLIProxyAPI",
-      "upstream_commit": "6021aba94ea110946747d88bebf0b2fc86c501bb",
-      "advisory_url": "https://github.com/router-for-me/CLIProxyAPI/issues/8539",
-      "security_only": true,
-      "reason": "Credential integrity and restrictive permissions: prevent in-place truncation and newly created OAuth files with broad umask permissions; one focused upstream atomic-write commit, no unrelated features. This is a credential-hardening issue, not a published GHSA.",
-      "conflicts": "Applied full upstream patch cleanly to v8.1.7.",
-      "validation": "Atomic writer, sdk/auth filestore and Claude/Kimi/xAI/Vertex package tests executed successfully; full internal/api and config/asset tests plus scoped SDK tests pass; 21 isolated synthetic gateway checks pass. Full SDK Home tests conflict with disabled mode and are not passing; see docs/aged-baseline.md.",
-      "reviewed_by": "Codex static patch review in this task"
-    }
-  ],
+  "security_cherry_picks": [],
   "migration_candidates": {
-    "checked_at": "2026-12-27T07:32:11Z",
+    "checked_at": "2026-12-27T15:15:00.283067Z",
     "backend": {
-      "tag": "v8.1.7",
-      "commit": "47f18e4d82bd72f7d2b5ecf5ede93e4837a4625e",
-      "published_at": "2026-11-26T17:02:37Z"
+      "tag": "v8.1.32",
+      "commit": "bdfbde680ea9ab11d8d8565cf4dc451234caea05",
+      "published_at": "2026-12-19T20:34:44Z"
     },
     "panel": {
       "tag": "v1.29.2",
@@ -30,5 +19,5 @@
       "published_at": "2026-11-24T10:58:35Z"
     }
   },
-  "status": "Stable project releases require at least 168 hours (7 days) since actual GitHub published_at, compared as exact UTC instants; fixed commits and security-only backport review remain mandatory."
+  "status": "Selected v8.1.32 backend and unchanged v1.29.2 panel meet the 168-hour stable-release policy, based on actual GitHub published_at and fixed tag commits; upstream includes the atomic credential writer, and the fork retains static supply, config plaintext-copy protections and dependency security updates."
 }

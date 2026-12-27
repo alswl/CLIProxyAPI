@@ -1,0 +1,56 @@
+{
+  "checked_at": "2026-12-27",
+  "backend": {
+    "tag": "v8.1.32",
+    "commit": "bdfbde680ea9ab11d8d8565cf4dc451234caea05",
+    "published_at": "2026-12-19T20:34:44Z",
+    "eligible_at": "2026-12-26T20:34:44Z",
+    "verified_upstream_blobs": 3345,
+    "catalog_model": "gpt-6.3-astra",
+    "catalog_tiers": ["team", "plus", "pro"]
+  },
+  "panel": {
+    "tag": "v1.29.2",
+    "changed": false,
+    "published_at": "2026-11-24T10:58:35Z",
+    "eligible_at": "2026-12-01T10:58:35Z"
+  },
+  "policy": "168 elapsed hours since actual GitHub published_at, compared as UTC instants",
+  "local_compiler": "go1.26.11 darwin/arm64",
+  "release_compiler": "go1.26.12 (unchanged pinned archive hashes)",
+  "checks": {
+    "offline_python": "28 tests passed, including 11 release-policy tests",
+    "committed_supply_lock": "passed",
+    "live_github_release_and_commit_binding": "passed for backend and panel",
+    "go_mod_verify": "all modules verified",
+    "go_packages": [
+      "internal/misc",
+      "sdk/auth",
+      "internal/auth/claude",
+      "internal/auth/kimi",
+      "internal/auth/xai",
+      "internal/auth/vertex",
+      "internal/managementasset",
+      "internal/config",
+      "internal/api",
+      "internal/api/handlers/management"
+    ],
+    "go_packages_result": "passed",
+    "registry_scope": "TestCodexConfigurationUpdateCapability passed for embedded Astra entries",
+    "sdk_scope": "TestServiceCatalogStartupAndConfigReload and TestServiceRejectsRemoteSupplyReload passed",
+    "linux_amd64_build": "passed, CGO=0, -mod=readonly",
+    "linux_arm64_build": "passed, CGO=0, -mod=readonly",
+    "osv": "163 module/stdlib queries; only rsc.io/pdf v0.1.1 / GO-2026-5781, excluded from both Linux server dependency lists",
+    "git_ignore_rules": "unchanged"
+  },
+  "retained_config_hardening": "Existing plaintext management-key copy, alias, comment and archive protections retained with prior regression expectations; new upstream behavior allowing retained plaintext aliases is deliberately not adopted",
+  "limits": [
+    "Scoped Go tests, not a passing claim for the complete Home/plugin-oriented suite",
+    "No new local container behavior run: local Docker daemon unavailable",
+    "Previous 21-check container reports apply to previous source revisions",
+    "No real OAuth read, login, acquisition or refresh",
+    "No n7k4 deployment",
+    "No browser JavaScript execution",
+    "Publication status, run URL and digests must be verified separately after the manual workflow"
+  ]
+}

@@ -4,7 +4,7 @@
 
 ## 前提和步骤
 
-1. 先让 backend/panel 基线满足 `release-policy.json` 的至少 7 天（168 小时）规则，以 GitHub 实际 published_at（UTC）为准，并完成必要安全回补审查；当前选定 v8.1.7/v1.29.2 已通过年龄检查。不要删除门槛来试发。
+1. 先让 backend/panel 基线满足 `release-policy.json` 的至少 7 天（168 小时）规则，以 GitHub 实际 published_at（UTC）为准，并完成必要安全回补审查；当前选定 v8.1.32/v1.29.2 已通过年龄检查。不要删除门槛来试发。
 2. 审查并合并工作流到 fork 默认分支，仓库需要启用 Actions，允许工作流使用声明的 Packages 和 attestations 权限。以已审查合并的提交为发布来源。
 3. GitHub → Actions → `local-supply-release` → Run workflow，选择已审查分支或固定 fork tag，勾选 `publish_image`，首次填写 `fork_revision=1`，以后同基线发布按 2、3 递增。核对运行记录中解析出的完整提交 SHA。
 4. 等待 prepare、build、publish-image 的两个架构和 publish-index 全部成功。在运行摘要复制完整 digest，核对来源证明后用于部署。GHCR 包的可见性在 Packages 中单独管理；不要假定仓库公开就意味着首次发布的包也公开。
@@ -13,14 +13,14 @@
 
 ```sh
 gh workflow run release.yaml --repo alswl/CLIProxyAPI \
-  --ref local-supply-v8.1.38 -f publish_image=true -f fork_revision=1
+  --ref build/astra-seven-day-20261227 -f publish_image=true -f fork_revision=1
 ```
 
 ## 产物与证明
 
 - 二进制：同一 run 的 `local-supply-linux-amd64` / `local-supply-linux-arm64` artifacts，包括压缩包和 SHA256 清单。
 - 架构镜像：`ghcr.io/alswl/cliproxyapi:sha-<完整提交SHA>-amd64` 和 `…-arm64`。
-- 多架构镜像：`ghcr.io/alswl/cliproxyapi:8.1.7-alswl.1`（上游基线 + fork 修订）和 `sha-<完整提交SHA>` 指向同一个索引；部署应使用 `ghcr.io/alswl/cliproxyapi@sha256:<索引digest>`。没有 latest 标签；即使有可读标签，digest 仍是内容锁。版本号从 supply.lock.json 生成，同时写入二进制版本、归档名和 OCI version label；backend/panel/Go 版本另有 labels。
+- 多架构镜像：`ghcr.io/alswl/cliproxyapi:8.1.32-alswl.1`（上游基线 + fork 修订）和 `sha-<完整提交SHA>` 指向同一个索引；部署应使用 `ghcr.io/alswl/cliproxyapi@sha256:<索引digest>`。没有 latest 标签；即使有可读标签，digest 仍是内容锁。版本号从 supply.lock.json 生成，同时写入二进制版本、归档名和 OCI version label；backend/panel/Go 版本另有 labels。
 - `actions/attest-build-provenance` 为最终索引生成绑定仓库/工作流/提交的来源证明。可以使用 `gh attestation verify oci://ghcr.io/alswl/cliproxyapi@sha256:<索引digest> --repo alswl/CLIProxyAPI` 核验，并核对预期源码提交。证明说明构建来源，不保证源码安全。
 - 中途失败时可能已经上传架构镜像或最终索引；必须要求整个工作流成功且核验通过，不能把 registry 中出现的 tag 当作合格发布。不要依靠缺少证明时自动回退。
 
@@ -44,8 +44,8 @@ GitHub 端实际推送、manifest 合并和 attestation 尚未运行；它们需
 
 ## 发布修订与防覆盖
 
-`fork_revision` 必须为正整数且无前导零；例如当前基线生成 `8.1.7-alswl.1`，同基线后续修改或重新发布使用 `.2`。更换上游基线后从该基线的 `.1` 开始。
+`fork_revision` 必须为正整数且无前导零；例如当前基线生成 `8.1.32-alswl.1`，同基线后续修改或重新发布使用 `.2`。更换上游基线后从该基线的 `.1` 开始。
 
-工作流对整个仓库串行执行，避免不同分支同时使用相同发布名。prepare 在构建前检查 GHCR 标签，最终 provenance 成功后再次检查；仅明确 HTTP 404 视为标签尚不存在。已有标签、401/403/429/5xx、网络失败和重定向都阻断发布，不能把无权限或网络错误当成“未发布”。手动登录其他工具写 registry 不受该 CI 并发组约束；这不是 registry 服务端的原子创建/不可变标签保证，因此部署仍锁 digest。
+工作流对整个仓库串行执行，避免不同分支同时使用相同发布名。prepare 在构建前在线核对 GitHub published_at、稳定版标志和固定 tag commit，再检查 GHCR 标签，最终 provenance 成功后再次检查；仅明确 HTTP 404 视为标签尚不存在。已有标签、401/403/429/5xx、网络失败和重定向都阻断发布，不能把无权限或网络错误当成“未发布”。手动登录其他工具写 registry 不受该 CI 并发组约束；这不是 registry 服务端的原子创建/不可变标签保证，因此部署仍锁 digest。
 
 正式可读别名在来源证明成功之后才创建，直接指向本次完整 SHA 索引，随后检查两个名字解析到相同 digest。已有发布号即使内容相同也不复用。半途失败可能留有 SHA/架构标签；已占用的可读发布号也需人工核对，不能覆盖来补救。

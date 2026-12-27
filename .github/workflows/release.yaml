@@ -9,7 +9,7 @@ on:
         required: true
         default: false
       fork_revision:
-        description: 'Positive fork release revision, e.g. 1 for 8.1.7-alswl.1; never reuse a published revision'
+        description: 'Positive fork release revision, e.g. 1 for 8.1.32-alswl.1; never reuse a published revision'
         type: string
         required: true
         default: '1'
@@ -93,7 +93,8 @@ jobs:
           go mod verify
           python3 tools/build_inputs.py --check
           if [ "$GOARCH" = amd64 ]; then
-            go test -count=1 ./internal/misc ./sdk/auth ./internal/auth/claude ./internal/auth/kimi ./internal/auth/xai ./internal/auth/vertex ./internal/managementasset ./internal/config ./internal/api
+            go test -count=1 ./internal/misc ./sdk/auth ./internal/auth/claude ./internal/auth/kimi ./internal/auth/xai ./internal/auth/vertex ./internal/managementasset ./internal/config ./internal/api ./internal/api/handlers/management
+            go test -count=1 ./internal/registry -run '^TestCodexConfigurationUpdateCapability$'
             go test -count=1 ./sdk/cliproxy -run 'TestService(CatalogStartupAndConfigReload|RejectsRemoteSupplyReload)$'
           fi
           mkdir -p dist

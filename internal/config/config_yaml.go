@@ -57,8 +57,7 @@ func renderConfigSave(data []byte, persistCfg *Config, migrating bool) ([]byte, 
 	migrating = migrating || IsV8ConfigLayout(layout)
 	var originalSecrets map[string]bool
 	if migrating {
-		// The runtime may hold a hash while the locked snapshot still holds
-		// plaintext. Keep those candidates before the merge replaces them.
+		// Preserve plaintext candidates before runtime hashes replace them.
 		originalSecrets, _, _ = inspectConfigSecrets(docs)
 	}
 	original.Content[0] = flat
@@ -98,6 +97,28 @@ func renderConfigSave(data []byte, persistCfg *Config, migrating bool) ([]byte, 
 	replacePluginConfigsSubtree(original.Content[0], generated.Content[0])
 	if persistCfg != nil && persistCfg.Claude.OAuthIncludeCreateAPIKey == nil {
 		deleteYAMLPath(original.Content[0], "claude.oauth-include-create-api-key")
+	}
+	if persistCfg != nil && !persistCfg.Claude.Cloak.CallerSystemAsReminder {
+		if node := yamlPath(original.Content[0], "claude.cloak.caller-system-as-reminder"); node != nil {
+			node.Kind = yaml.ScalarNode
+			node.Content = nil
+			node.Tag = "!!bool"
+			node.Value = "false"
+		}
+	}
+	if persistCfg != nil {
+		if len(NormalizeCodexExtraUserAgents(persistCfg.Client.Codex.ExtraUserAgents)) == 0 {
+			deleteYAMLPath(original.Content[0], "client.codex.extra-user-agents")
+		}
+		if strings.TrimSpace(persistCfg.GoogleUltra.ClientID) == "" {
+			deleteYAMLPath(original.Content[0], "google-ultra.client-id")
+		}
+		if strings.TrimSpace(persistCfg.GoogleUltra.ClientSecret) == "" {
+			deleteYAMLPath(original.Content[0], "google-ultra.client-secret")
+		}
+		if strings.TrimSpace(persistCfg.GoogleUltra.ClientVersion) == "" {
+			deleteYAMLPath(original.Content[0], "google-ultra.client-version")
+		}
 	}
 
 	// Merge generated into original in-place, preserving comments/order of existing nodes.
@@ -460,6 +481,14 @@ func isPreservedPointerBoolPath(path []string) bool {
 		// Only codex-api-key[].disable-codex-cloaking is pointer-backed (*bool);
 		// global codex.disable-codex-cloaking is a plain bool whose false is the default.
 		return len(path) == 2 && path[0] == "codex-api-key"
+	case "disable-image-generation":
+		// Only codex-api-key[].disable-image-generation is pointer-backed (*DisableImageGenerationMode);
+		// global disable-image-generation is a value field whose false is the default.
+		return len(path) == 2 && path[0] == "codex-api-key"
+	case "caller-system-as-reminder":
+		// Only claude-api-key[].cloak.caller-system-as-reminder is pointer-backed (*bool);
+		// global claude.cloak.caller-system-as-reminder is a plain bool whose false is the default.
+		return len(path) == 3 && path[0] == "claude-api-key" && path[1] == "cloak"
 	default:
 		return false
 	}
