@@ -1,3 +1,5 @@
+> **本地供应链收紧版：** 基于上游稳定 tag v8.1.38，维护分支为 `local-supply-v8.1.38`。请勿沿用上游 main、一键安装脚本、自动更新或上游预编译制品作为本 fork 的部署方式；先阅读 [本 fork 的边界与构建说明](docs/local-supply-fork.md)。本次改动不代表依赖安全问题已全部修复。
+
 # CLI Proxy API
 
 [English](README.md) | 中文 | [日本語](README_JA.md)

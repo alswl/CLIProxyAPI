@@ -1,3 +1,5 @@
+> **Local-supply fork:** Based on stable upstream v8.1.38. The maintained branch is `local-supply-v8.1.38`; upstream `main`, installers, automatic updates, and upstream release artifacts are not the deployment path for this fork. Read [the fork boundaries and build instructions](docs/local-supply-fork.md) before use. This change is not a complete dependency security remediation.
+
 # CLI Proxy API
 
 English | [中文](README_CN.md) | [日本語](README_JA.md)
